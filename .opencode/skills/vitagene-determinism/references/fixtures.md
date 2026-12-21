@@ -11,26 +11,26 @@
 
 ```sh
 cargo run -p vitagene-headless -- --seed 42 --ticks 120
-cargo run -p vitagene-headless -- --seed 42 --ticks 10000 --scenario scenarios/<file>.json
+cargo run -p vitagene-headless -- --seed 42 --ticks 10000 --scenario assets/scenarios/<file>.json
 cargo run -p vitagene-headless -- --bench --cells 1000 --ticks 30 --seed 42
 ```
 
 Флаги (`apps/headless/src/main.rs`): `--seed`, `--ticks`, `--cells`, `--width`,
 `--height`, `--max-cells`, `--genome`, `--scenario`, `--summary-every`, `--bench`.
 Defaults: seed 42, 120 тиков (30 для bench), 8 founder-клеток, геном
-`genomes/reference/g0_phototroph.asm`. Сводка содержит audit, счётчики и
+`assets/genomes/reference/g0_phototroph.asm`. Сводка содержит audit, счётчики и
 `state_hash`.
 
 ## Код и тесты
 
 | Что | Где |
 | --- | --- |
-| `Simulation::state_hash` / `state_hash_hex` | `crates/vitagene-scheduler/src/hash.rs` |
-| Детерминизм/аудит scheduler | `crates/vitagene-scheduler/src/tests.rs` |
-| Replay-совместимость, `FirstDivergence` | `crates/vitagene-replay/src/compat.rs` |
-| Журнал внешних входов (`ReplayLog`, `JournalSegment`) | `crates/vitagene-replay/src/journal.rs`, `input.rs` |
-| DTO состояния/снапшота | `crates/vitagene-protocol/src/{manifest,snapshot,dto}.rs` |
-| Протокол шлюза v1 | `crates/vitagene-protocol/src/sim/` |
+| `Simulation::state_hash` / `state_hash_hex` | `crates/runtime/scheduler/src/hash.rs` |
+| Детерминизм/аудит scheduler | `crates/runtime/scheduler/src/tests.rs` |
+| Replay-совместимость, `FirstDivergence` | `crates/runtime/replay/src/compat.rs` |
+| Журнал внешних входов (`ReplayLog`, `JournalSegment`) | `crates/runtime/replay/src/journal.rs`, `input.rs` |
+| DTO состояния/снапшота | `crates/runtime/protocol/src/{manifest,snapshot,dto}.rs` |
+| Протокол шлюза v1 | `crates/runtime/protocol/src/sim/` |
 
 Ключевые символы `compat.rs`: `DeterminismProfile` (`reference_cpu`,
 `is_snapshot_only`), `ReplayCompatibility::compare`, `ReplayMode`,
@@ -58,12 +58,12 @@ cargo test --workspace
 - Replay-тесты (`compat.rs`): `default_cadence_checks_every_1000_ticks`,
   `state_hash_checks_compare_ticks_and_hashes`,
   `find_first_divergence_reports_tick_and_hash_mismatch`.
-- Golden-фикстуры протокола: `crates/vitagene-protocol/tests/fixtures/`
+- Golden-фикстуры протокола: `crates/runtime/protocol/tests/fixtures/`
   (`scheduler_state_v1.bin`, `rng_state_v1.bin`, `cell_page_v1.bin`,
   `manifest_v1.bin`, `world_config_v1.bin`, `sim_*.bin`), тест
   `tests/golden_and_fuzz.rs`.
 - Golden-фикстуры персистентности:
-  `crates/vitagene-persistence/tests/fixtures/` (`world_config_v1.vgo`,
+  `crates/runtime/persistence/tests/fixtures/` (`world_config_v1.vgo`,
   `fixture_checkpoint.vgs`, `fixture_checkpoint.id`), тесты `golden_fixtures.rs`,
   `repository.rs`, `vgs.rs`.
 

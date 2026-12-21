@@ -1,4 +1,8 @@
-# tests
+# Проверки Vitagene
+
+Код измерений находится в [bench](bench/README.md), а их результаты —
+в [benchmarks](benchmarks/README.md). [Научный корпус](scientific-corpus/)
+фиксирует воспроизводимые опыты. [Фаззинг](fuzz/) собирается отдельно.
 
 Интеграционные и golden-тесты уровня репозитория (юнит-тесты живут в крейтах).
 Обязательные направления:
@@ -63,7 +67,7 @@ dotnet run --file scripts/check-determinism.cs -- --repeats 3 --out-dir determin
 
 ### Научный корпус (scientific corpus, VIT-99)
 
-Каталог [`tests/scientific-corpus/`](scientific-corpus/) фиксирует
+Каталог [`qa/scientific-corpus/`](scientific-corpus/) фиксирует
 компактные golden-кейсы для `vitagene-headless`: `corpus.json` (схема, версии
 engine/ISA/протокола/манифеста/metrics/replay/hash-checks, seeds, входные
 сценарии/геномы с BLAKE3 и список кейсов), `hashes.blake3` (BLAKE3-индекс всех
@@ -93,15 +97,15 @@ dotnet run --file scripts/check-scientific-corpus.cs -- --update
 
 | Кейс | Что покрывает | Входы (seed, ticks) |
 | --- | --- | --- |
-| `g0_genesis_division` | G0 genesis/division: 8 → 16 клеток, 8 рождений | `scenarios/genesis_phototroph.json`, G0, seed 42, 120 |
-| `dark_starvation_extinction` | тьма/голодание → вымирание 8 клеток, аудит закрыт | `scenarios/dark_starvation.json`, G0, seed 7, 140 |
-| `g1_dark_response_s1_short` | G1 dark-response на коротком S1-градиенте 32×32 | `scenarios/s1_light_gradient_g1.json`, G1, seed 1000, 60 |
+| `g0_genesis_division` | G0 genesis/division: 8 → 16 клеток, 8 рождений | `assets/scenarios/genesis_phototroph.json`, G0, seed 42, 120 |
+| `dark_starvation_extinction` | тьма/голодание → вымирание 8 клеток, аудит закрыт | `assets/scenarios/dark_starvation.json`, G0, seed 7, 140 |
+| `g1_dark_response_s1_short` | G1 dark-response на коротком S1-градиенте 32×32 | `assets/scenarios/s1_light_gradient_g1.json`, G1, seed 1000, 60 |
 | `g2_detritivore_short` | G2 детритофаг на равномерном детрите | `inputs/g2_detritivore_short.json`, G2, seed 200, 120 |
-| `s1_light_gradient_short` | короткий S1-градиент света G0, 32×32 | `scenarios/s1_light_gradient.json`, G0, seed 1000, 60 |
+| `s1_light_gradient_short` | короткий S1-градиент света G0, 32×32 | `assets/scenarios/s1_light_gradient.json`, G0, seed 1000, 60 |
 | `s2_patchy_audit_edge` | S2 audit-edge: пятнистые нутриенты, cap 128 | `inputs/s2_patchy_audit_edge.json`, G0, seed 2000, 180 |
 | `s3_periodic_stress_audit_edge` | S3 audit-edge: цикл света 600/480, cap 128 | `inputs/s3_periodic_stress_audit_edge.json`, G0, seed 3000, 600 |
 | `prom512_audit_edge` | VIT-76/100 prom512: порог промотора 512u, тик 2143+ | `inputs/prom512_audit_edge.json`, `inputs/g0_prom512.asm`, seed 42, 2200 |
-| `g0_checkpoint_restore_continuation` | checkpoint на тике 60 → restore/verify → replay до тика 120 | `scenarios/genesis_phototroph.json`, G0, seed 42, 120 |
+| `g0_checkpoint_restore_continuation` | checkpoint на тике 60 → restore/verify → replay до тика 120 | `assets/scenarios/genesis_phototroph.json`, G0, seed 42, 120 |
 
 На кейс пишутся `run_manifest.json` (канонический `vitagene.run-manifest` v1 с
 `--no-timing`), `metrics.json` (сырой канонический `vitagene.metrics-series` v1

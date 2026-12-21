@@ -1,9 +1,9 @@
 # Как исполняются G3–G15
 
 [Выбор программы и цена копии](README.md) ·
-[ISA v1](../../docs/isa-v1.md) ·
-[Реакции и баланс энергии](../../docs/03-world-chemistry-metabolism.md) ·
-[Проверка на GeneVM](../../crates/vitagene-scheduler/tests/reference_catalog.rs)
+[ISA v1](../../../docs/isa-v1.md) ·
+[Реакции и баланс энергии](../../../docs/03-world-chemistry-metabolism.md) ·
+[Проверка на GeneVM](../../../crates/runtime/scheduler/tests/reference_catalog.rs)
 
 Все программы ниже входят в [«Лагуну»](../../scenarios/desktop_living.json).
 В ней 480 базовых тиков света сменяются 120 тиками темноты. Смотрите на
@@ -172,7 +172,7 @@ D и N, чтобы отличить успешную реакцию от зап�
 и переработки детрита в программе нет. До возраста 10 базовых тиков
 `Scatter` запрашивает шаг 0,375 в сторону от ближайшего соседа. Затем
 сравните три ветки `Track` в [S4](../../scenarios/s4_predation_detritus.json)
-или в [проверке исполнения](../../crates/vitagene-scheduler/tests/reference_catalog.rs).
+или в [проверке исполнения](../../../crates/runtime/scheduler/tests/reference_catalog.rs).
 
 1. При нулевой дистанции `JEQ` ведёт к движению по сохранённому курсу R5.
    Так бывает при пустом поле зрения и совпадении координат. Цена 10u.

@@ -23,8 +23,8 @@ description: Отладка исполнения генома и GeneVM v1 в Vi
   faults, стоимость в `u`), [0008](../../../docs/adr/0008-simulation-gateway-v1.md),
   [0009](../../../docs/adr/0009-economy-v1.md),
   [0011](../../../docs/adr/0011-synapse-agent-access-and-skills.md).
-- Источник истины ISA — `crates/vitagene-genome/src/isa.rs`; VGEN v1 —
-  `genome.rs`/`asm.rs`; VM — `crates/vitagene-genevm/src/`.
+- Источник истины ISA — `crates/sim/genome/src/isa.rs`; VGEN v1 —
+  `genome.rs`/`asm.rs`; VM — `crates/sim/genevm/src/`.
 
 ## Ключевые инварианты и ловушки
 

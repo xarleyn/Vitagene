@@ -1,12 +1,12 @@
 # vitagene-mcp — доступ к открытому миру и отдельной лаборатории
 
-**[Биолог в OpenCode и постоянная вахта](../../docs/19-biologist.md)**.
+**[Биолог в OpenCode и постоянная вахта](../../../docs/19-biologist.md)**.
 Проектный клиент с `--control --prefer-desktop` следует за открытым миром
 Vitagene и возвращается к своей лаборатории при закрытии окна. Первым вызови
 `get_world_summary` и проверь `data.world_meta.source`. В режиме `desktop`
 доступны чтение, подписки, управление временем и сохранение. После смены
 источника запроси новую сводку и создай подписки заново. См.
-[ADR-0032](../../docs/adr/0032-desktop-mcp-and-biologist.md).
+[ADR-0032](../../../docs/adr/0032-desktop-mcp-and-biologist.md).
 
 Тонкий локальный MCP-сервер (JSON-RPC 2.0, newline-delimited, транспорт
 `stdio`) поверх **Simulation Gateway v1** (`vitagene-protocol::sim`) и
@@ -15,18 +15,18 @@ in-process `vitagene-scheduler::SimHost`. Адаптер **read-only по умо
 без флага `--control` он не содержит мутирующих/управляющих tools, не создаёт
 `SimCommandV1`, `SimV2Request` интервенций или команд подписок/брейкпоинтов.
 Явный локальный лабораторный режим `--control` (см.
-[ADR-0024](../../docs/adr/0024-mcp-autonomous-lab-control.md)) добавляет
+[ADR-0024](../../../docs/adr/0024-mcp-autonomous-lab-control.md)) добавляет
 управление временем/миром, v2-интервенции, checkpoints и session-scoped
 подписки на события (`subscribe_events`/`poll_events`/`wait_events` и
 проактивные push-уведомления `notifications/vitagene/event`); read-only
 surface и его golden-схемы при этом не меняются.
 
-Слой соответствует [ADR-0011](../../docs/adr/0011-synapse-agent-access-and-skills.md),
-[15-synapse-decisions.md](../../docs/15-synapse-decisions.md),
-[ADR-0012](../../docs/adr/0012-external-interventions-and-provenance.md) и
-рекомендациям VIT-41 из [docs/research/mcp-and-agent-host.md](../../docs/research/mcp-and-agent-host.md),
-[agent-budget-quota-policy.md](../../docs/research/agent-budget-quota-policy.md) и
-[threat-model.md](../../docs/research/threat-model.md).
+Слой соответствует [ADR-0011](../../../docs/adr/0011-synapse-agent-access-and-skills.md),
+[15-synapse-decisions.md](../../../docs/15-synapse-decisions.md),
+[ADR-0012](../../../docs/adr/0012-external-interventions-and-provenance.md) и
+рекомендациям VIT-41 из [docs/research/mcp-and-agent-host.md](../../../docs/research/mcp-and-agent-host.md),
+[agent-budget-quota-policy.md](../../../docs/research/agent-budget-quota-policy.md) и
+[threat-model.md](../../../docs/research/threat-model.md).
 
 ## Архитектура
 
@@ -38,7 +38,7 @@ vitagene-mcp binary (rmcp 3.16.0, transport-io)
    │  Adapter: tools/resources, строгая валидация аргументов, ingress-лимиты
    │  (rate/size/in-flight), opt-in sidecar policy/quota, JSON-конверт и output schemas
    ▼
-WorldGateway (crates/vitagene-mcp/src/host.rs)
+WorldGateway (crates/runtime/mcp/src/host.rs)
    │  только read-only SimQueryV1 / SimV2QueryPayloadV1, bounded worker executor
    │  (timeout 5 с, max in-flight 4), без мутаций и без сетевого listener
    ▼
@@ -83,8 +83,8 @@ vitagene-scheduler::Simulation (детерминированный headless-ми
 ```sh
 cargo build -p vitagene-mcp
 cargo run -p vitagene-mcp -- --seed 42 --ticks 0
-cargo run -p vitagene-mcp -- --genome genomes/reference/g10_stalker.asm
-cargo run -p vitagene-mcp -- --scenario scenarios/s4_predation_detritus.json --ticks 30
+cargo run -p vitagene-mcp -- --genome assets/genomes/reference/g10_stalker.asm
+cargo run -p vitagene-mcp -- --scenario assets/scenarios/s4_predation_detritus.json --ticks 30
 cargo run -p vitagene-mcp -- --assets-dir . --scenario desktop_living.json
 ```
 
@@ -94,7 +94,7 @@ cargo run -p vitagene-mcp -- --assets-dir . --scenario desktop_living.json
 | --- | --- |
 | `--scenario <path>` | Сценарий JSON, включая правила мира, состав и расположение основателей. Доступен в режиме чтения |
 | `--genome <path>` | Программа ASM для всех основателей в режиме чтения. При совместном запуске со сценарием заменяет весь состав и возвращает размещение по решётке |
-| `--assets-dir <dir>` | Существующий каталог ресурсов для режима чтения, включая `scenarios/` и `genomes/reference/` |
+| `--assets-dir <dir>` | Существующий каталог ресурсов для режима чтения, включая `assets/scenarios/` и `assets/genomes/reference/` |
 | `--seed <u64>` | Начальное число генератора. Приоритет имеет значение CLI, затем `seed` из сценария, затем `42` |
 | `--ticks <u64>` | Число тиков до запуска сервера. По умолчанию `0`, максимум `100000`. Поле `ticks` в JSON игнорируется |
 | `--sidecar <path>` | opt-in путь к sidecar v2 SQLite-каталогу; включает проверку capability-грантов и квот до вызова gateway |
@@ -283,15 +283,15 @@ lowercase hex (`world_id`/`branch_id` 32 hex, digest/checkpoint 64 hex, cursor
 Для сверки начального состояния передайте обеим программам `--ticks 0`.
 
 ```sh
-cargo run -p vitagene-headless -- --scenario scenarios/s4_predation_detritus.json --ticks 30
-cargo run -p vitagene-mcp -- --scenario scenarios/s4_predation_detritus.json --ticks 30
+cargo run -p vitagene-headless -- --scenario assets/scenarios/s4_predation_detritus.json --ticks 30
+cargo run -p vitagene-mcp -- --scenario assets/scenarios/s4_predation_detritus.json --ticks 30
 ```
 
 Для сравнения ответов внутри сеанса сверяйте `world_id` и весь объект
 `snapshot`. После смены ветки тик и ревизия могут совпасть. Если мир успел
 измениться во время чтения, повторите запрос после `StaleSnapshot`.
 При `available: false` сервер сообщает `reason` и опускает значение хеша.
-Подробнее в [описании привязки снимка](../../docs/protocol/sim-protocol-v1.md#vit-147).
+Подробнее в [описании привязки снимка](../../../docs/protocol/sim-protocol-v1.md#vit-147).
 
 ### Capability filtering и честная доступность
 
@@ -317,12 +317,12 @@ cargo run -p vitagene-mcp -- --scenario scenarios/s4_predation_detritus.json --t
 "control"`. Набор инструментов чтения и их схемы одинаковы в обоих режимах.
 
 В `reset_world` можно задать `ruleset_version` от 1 до 11.
-Версия 7 включает [общую защиту и сенсоры разрыва](../../docs/adr/0042-living-membrane.md).
-Версия 9 добавляет к ней [стягивание краёв и снабжение раны](../../docs/adr/0051-wound-closure.md).
-Версия 11 расширяет правила 9 [кровообращением по всей сети клеток](../../docs/adr/0053-circulation.md).
+Версия 7 включает [общую защиту и сенсоры разрыва](../../../docs/adr/0042-living-membrane.md).
+Версия 9 добавляет к ней [стягивание краёв и снабжение раны](../../../docs/adr/0051-wound-closure.md).
+Версия 11 расширяет правила 9 [кровообращением по всей сети клеток](../../../docs/adr/0053-circulation.md).
 При отсутствии параметра действуют настройки сценария, для нового мира
 без указания версии — правила 2. Правила 3 включают
-[проверку геометрии деления и независимость пар](../../docs/adr/0029-division-geometry-and-attachment-pairs.md).
+[проверку геометрии деления и независимость пар](../../../docs/adr/0029-division-geometry-and-attachment-pairs.md).
 Неизвестная версия отклоняется до замены мира.
 
 | Tool | Аргументы | Назначение |

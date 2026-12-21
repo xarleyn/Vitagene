@@ -25,7 +25,7 @@ north-star для внешнего AI-доступа, а не текущая п�
   сессии; `TraceDropped`/`FrameGap` честны; относительные ссылки skills валидны.
 
 > **Актуализация (VIT-41/104/153):** локальный read-only MCP адаптер реализован в
-> `crates/vitagene-mcp` и расширен на v2.1 запросы (14 read-only tools;
+> `crates/runtime/mcp` и расширен на v2.1 запросы (14 read-only tools;
 > capability filtering, ingress limits, opt-in sidecar policy/quota).
 > `GetTraceV2` честно `Unavailable` без read-only подписки; mutation/network
 > tools по-прежнему не входят в режим по умолчанию. Отдельный явный локальный
@@ -84,7 +84,7 @@ stepping; реестр skills/установка; хранение промпт�
 | Есть ли Application API? | Да, Simulation Gateway v1 (`vitagene-protocol::sim`) + scheduler; отдельный «Application API» не создаётся |
 | Есть ли snapshot-ссылки? | Да, `SnapshotRefV1 { world_epoch, branch_id, tick, revision, snapshot_token? }`; токен непрозрачен, leases/семантика — позже |
 | Есть ли `ActorId` у команд? | Нет; в wire v1 отсутствует, появится только в протоколе v2/extension как внешний контекст |
-| Есть ли ISA и ассемблер? | Да: `crates/vitagene-genome/src/isa.rs` (45-op ISA v1), `asm.rs`, VGEN v1; копировать таблицы в skills не нужно |
+| Есть ли ISA и ассемблер? | Да: `crates/sim/genome/src/isa.rs` (45-op ISA v1), `asm.rs`, VGEN v1; копировать таблицы в skills не нужно |
 | Удалённый доступ сейчас? | Отклонён; только локальный адаптер позже |
 | Хранить ли промпты? | Нет; промпты/сценарии не входят в checkpoint, replay или state_hash |
 | Как подтверждаются live-интервенции? | Только доверенный локальный UI, привязка к content hash, одноразово и с истечением |

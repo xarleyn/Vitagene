@@ -286,7 +286,7 @@ max `262_144`; `SimEventBatchV1` ≤1024 событий; `SimFrameV1` — ≤131
 получается 83 886 226 байт. По [ADR-0033](../adr/0033-paged-checkpoint-sections.md)
 это 21 страница. Для одной клетки G0 нужно 29 360 133 единицы работы.
 Стандартный хост сохраняет и открывает такое поле.
-[Проверки границ](../../crates/vitagene-scheduler/tests/unit/host_snapshot_size_tests.rs)
+[Проверки границ](../../crates/runtime/scheduler/tests/unit/host_snapshot_size_tests.rs)
 сверяют расчёт с кодеком при 1, 2 и 16 сигнальных каналах.
 
 На самой границе проверка проходит. Остальные проверки записи и сжатия
@@ -444,7 +444,7 @@ durable `intervention_id`; intra-instruction stepping и произвольны�
 
 ## 10. Golden-фикстуры и тесты
 
-`crates/vitagene-protocol/tests/fixtures/`: `sim_request_step_v1.bin` (112 Б),
+`crates/runtime/protocol/tests/fixtures/`: `sim_request_step_v1.bin` (112 Б),
 `sim_reply_restore_v1.bin` (156 Б), `sim_frame_v1.bin` (256 Б) — канонические
 `SimMessageV1`-байты. `tests/sim_protocol.rs` проверяет golden roundtrip, roundtrip
 всех реализованных сообщений/вариантов, реестры ID, strict-versioning (неизвестные

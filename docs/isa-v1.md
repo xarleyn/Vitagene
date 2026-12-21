@@ -3,10 +3,10 @@
 Соответствует `ISA_VERSION = 1` и VGEN v1/v2 (VGEN v2 добавляет в конец
 канонический блок mutator locus `MUT1` и не меняет ISA/opcode; см. §8 и
 ADR-0018). Источник истины: кодирование и
-opcode-номера — `crates/vitagene-genome/src/isa.rs`; дескрипторы —
-`crates/vitagene-genome/src/descriptor.rs`; семантика —
-`crates/vitagene-genevm/src/vm.rs`; стоимости — `config.rs`; проверка —
-`crates/vitagene-genevm/src/conformance.rs`. Контекст: `docs/04-cell-and-genevm.md`,
+opcode-номера — `crates/sim/genome/src/isa.rs`; дескрипторы —
+`crates/sim/genome/src/descriptor.rs`; семантика —
+`crates/sim/genevm/src/vm.rs`; стоимости — `config.rs`; проверка —
+`crates/sim/genevm/src/conformance.rs`. Контекст: `docs/04-cell-and-genevm.md`,
 ADR-0006, ADR-0007, ADR-0009.
 
 ## 1. Слово, состояние, единицы
@@ -188,7 +188,7 @@ END
 читает 65536 до следующего исполнения GeneVM включительно, в том числе
 при полном блоке. В остальное время значение равно нулю. Нервная передача
 в этот слот запрещена. Реакцию на удар программирует геном. Например,
-[G27](../genomes/reference/g27_mantle.asm) исполняет `EMIT 0, R0` и
+[G27](../assets/genomes/reference/g27_mantle.asm) исполняет `EMIT 0, R0` и
 `REINFORCE R0`. Уровень химического сигнала доступен соседям через
 `SIGNAL`. Кодировка инструкций ISA v1 не изменилась.
 
@@ -244,7 +244,7 @@ END
 восточную часть шага, получаем 16. Для проверки востока достаточно
 `LOAD R3, #17` и `AND R9, R8, R3`. Все гены клетки в текущем запуске
 видят одно значение. Чтение в отладчике его не сбрасывает.
-Пример реакции есть у [разведчика рифов](../genomes/navigation/reef_scout.asm).
+Пример реакции есть у [разведчика рифов](../assets/genomes/navigation/reef_scout.asm).
 
 #### Селектор партнёра
 
@@ -306,7 +306,7 @@ END
 #### Бродить или кормиться
 
 Самостоятельный пример для правил 2 повторяет выбор из гена `Track`
-в [g10_stalker.asm](../genomes/reference/g10_stalker.asm). При нулевой
+в [g10_stalker.asm](../assets/genomes/reference/g10_stalker.asm). При нулевой
 дистанции клетка продолжает движение по последнему курсу `R5` (изначально
 ноль). Совпавшие центры она тоже обрабатывает этой веткой. При расстоянии
 от `2,25 wu` клетка берёт курс на соседа, при меньшей положительной
@@ -560,7 +560,7 @@ opcode — только с номером `>= 45`, отдельным ADR, ве�
 
 ## 9. Тест-векторы и conformance harness
 Векторы `V01–V11` из `big_research.md` писались под отклонённую C1; адаптация
-под 45-op ISA (`T01–T10`) закреплена в `crates/vitagene-genevm/tests/genevm_tests.rs`
+под 45-op ISA (`T01–T10`) закреплена в `crates/sim/genevm/tests/genevm_tests.rs`
 и в `vitagene_genevm::conformance` (`cargo test -p vitagene-genevm --test conformance`):
 
 | Вектор | Проверка | Conformance case |

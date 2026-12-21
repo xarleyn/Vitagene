@@ -306,7 +306,7 @@ transports, authorization и security best practices (дата обращени�
 ## 6. Сравнение топологий для Vitagene
 
 Локальные факты репозитория (не внешние источники): `SimHost` в
-`crates/vitagene-scheduler/src/host.rs` владеет `Simulation` на отдельном
+`crates/runtime/scheduler/src/host.rs` владеет `Simulation` на отдельном
 worker-потоке; запросы идут через `mpsc`-канал `HostMessage::Request` и
 блокирующий корреляционный ответ; `Drop for SimHost` шлёт `Shutdown` и делает
 `join` потока. В `apps/desktop/src/sim_bridge.rs` `SimBridge`/`SchedulerBackend`

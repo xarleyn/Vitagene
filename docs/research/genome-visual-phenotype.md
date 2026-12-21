@@ -280,11 +280,11 @@ screen_wall_px  = max(1.0, screen_radius_px * thickness_ratio)
 - **Genome Lab:** редактирование кассеты как «генов внешности» (слайдеры/
   hex), превью клетки (круг/волна/доля/палочка/полигон) в реальном размере;
   Compare показывает различия кассеты; Sandbox не затрагивается.
-- **Референсные геномы:** G0/G1/G2 несут разные кассеты (`genomes/reference/*.asm`,
+- **Референсные геномы:** G0/G1/G2 несут разные кассеты (`assets/genomes/reference/*.asm`,
   VIT-85): G0 — зелёно-циановый круг, G1 — тёмно-синий с тонкой стенкой
   (`Rod`), G2 — рыжеватый волнистый (`Wavy`), чтобы визуально различать линии;
   это демонстрация, не правило. Синтаксис `NONCODING PHN1 ...` описан в
-  docs/isa-v1.md §7, docs/04 §4.11 и `crates/vitagene-genome/README.md`.
+  docs/isa-v1.md §7, docs/04 §4.11 и `crates/sim/genome/README.md`.
 - **Доступность:** форма/толщина — не-цветовое дублирование; палитра
   проверяется на различимость при дальтонизме; в режиме `Damage`/`Selection`
   статусные паттерны сохраняют приоритет.
@@ -313,14 +313,14 @@ screen_wall_px  = max(1.0, screen_radius_px * thickness_ratio)
 | 1 | `vitagene-genome` | `PhenotypeV1`, декодер `PHN1`, `default`, `phenotype_digest`, мутации кассеты, тесты | VIT-82 |
 | 2 | `vitagene-protocol` + scheduler/host | `VisualPhenotypeV1`, `GetPhenotype` (или поля в CellDetails v2), кэш `GenomeId → PhenotypeV1`, индекс для фрейма v2 | VIT-83 |
 | 3 | `vitagene-render` + `apps/desktop` | режим Natural, форма/толщина/LOD, легенда, Inspector/Genome Lab, палитра | VIT-84 |
-| 4 | `genomes/reference`, docs | кассеты G0/G1/G2, описание `NONCODING PHN1` в docs/04/isa-v1, README | VIT-85 |
+| 4 | `assets/genomes/reference`, docs | кассеты G0/G1/G2, описание `NONCODING PHN1` в docs/04/isa-v1, README | VIT-85 |
 | 5 (позже) | ADR + ISA v2 | экспрессируемые гены пигментов/стенки с ценой и влиянием среды | VIT-91 |
 | 6 | ADR-0013 + core + world + аналитика | функциональная стенка/пигменты, влияние на выживание, калибровка баланса | VIT-86…90 |
 
-Этап 4 (VIT-85) выполнен: `genomes/reference/g0_phototroph.asm`,
+Этап 4 (VIT-85) выполнен: `assets/genomes/reference/g0_phototroph.asm`,
 `g1_dark_response.asm` и `g2_detritivore.asm` содержат канонические
 `NONCODING PHN1 ...` кассеты, ассемблер/дизассемблер поддерживают читаемую
-директиву и байт-идентичный roundtrip (см. `crates/vitagene-genome/tests/phn1_asm.rs`).
+директиву и байт-идентичный roundtrip (см. `crates/sim/genome/tests/phn1_asm.rs`).
 
 Этап 3 (VIT-84) выполнен в объёме рендера/desktop:
 - `vitagene-render`: `CellColorMode::PhenotypeNatural`, `PhenotypeLoci` /
@@ -346,7 +346,7 @@ screen_wall_px  = max(1.0, screen_radius_px * thickness_ratio)
 - Ограничения: форма/толщина в v1 косметические (коллизия остаётся кругом);
   palette version зафиксирован протоколом/ядром (`1`), кнопка «пересчитать
   палитру» не добавлялась; в `Far` LOD стенка/форма не рисуются.
-  Golden-тесты: `crates/vitagene-render/tests/phenotype_visual.rs`,
+  Golden-тесты: `crates/runtime/render/tests/phenotype_visual.rs`,
   `apps/desktop/tests/unit/phenotype_visual_tests.rs`.
 
 ## 10. Альтернативы и открытые вопросы

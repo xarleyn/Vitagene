@@ -218,6 +218,6 @@ UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-render --test preview_goldens
 UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-render --test fx_goldens
 ```
 
-Спецификация: [docs/06-interface-gpui.md](../../docs/06-interface-gpui.md),
-[ADR-0004](../../docs/adr/0004-viewport-rendering-strategy.md),
-[ADR-0021](../../docs/adr/0021-cell-careers-and-leaderboards.md).
+Спецификация: [docs/06-interface-gpui.md](../../../docs/06-interface-gpui.md),
+[ADR-0004](../../../docs/adr/0004-viewport-rendering-strategy.md),
+[ADR-0021](../../../docs/adr/0021-cell-careers-and-leaderboards.md).

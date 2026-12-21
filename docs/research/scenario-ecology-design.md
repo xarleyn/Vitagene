@@ -27,27 +27,27 @@
   [ADR-0009](../adr/0009-economy-v1.md),
   [ADR-0010](../adr/0010-distribution-ready-invariants.md),
   [ADR-0012](../adr/0012-external-interventions-and-provenance.md),
-  [scenarios/README.md](../../scenarios/README.md),
-  [genomes/reference/README.md](../../genomes/reference/README.md)
+  [assets/scenarios/README.md](../../assets/scenarios/README.md),
+  [assets/genomes/reference/README.md](../../assets/genomes/reference/README.md)
 - **Связанные артефакты кода:**
-  [vitagene-scheduler/README.md](../../crates/vitagene-scheduler/README.md),
-  [config.rs](../../crates/vitagene-scheduler/src/config.rs),
-  [sim.rs](../../crates/vitagene-scheduler/src/sim.rs),
-  [actions.rs](../../crates/vitagene-scheduler/src/actions.rs),
-  [catalog.rs](../../crates/vitagene-metabolism/src/catalog.rs),
-  [engine.rs](../../crates/vitagene-metabolism/src/engine.rs),
-  [field.rs](../../crates/vitagene-world/src/field.rs),
-  [chemistry/config.rs](../../crates/vitagene-chemistry/src/config.rs),
-  [cell/config.rs](../../crates/vitagene-cell/src/config.rs),
-  [vitagene-signaling/lib.rs](../../crates/vitagene-signaling/src/lib.rs),
-  [vitagene-morphogenesis/lib.rs](../../crates/vitagene-morphogenesis/src/lib.rs)
+  [vitagene-scheduler/README.md](../../crates/runtime/scheduler/README.md),
+  [config.rs](../../crates/runtime/scheduler/src/config.rs),
+  [sim.rs](../../crates/runtime/scheduler/src/sim.rs),
+  [actions.rs](../../crates/runtime/scheduler/src/actions.rs),
+  [catalog.rs](../../crates/sim/metabolism/src/catalog.rs),
+  [engine.rs](../../crates/sim/metabolism/src/engine.rs),
+  [field.rs](../../crates/sim/world/src/field.rs),
+  [chemistry/config.rs](../../crates/sim/chemistry/src/config.rs),
+  [cell/config.rs](../../crates/sim/cell/src/config.rs),
+  [vitagene-signaling/lib.rs](../../crates/sim/signaling/src/lib.rs),
+  [vitagene-morphogenesis/lib.rs](../../crates/sim/morphogenesis/src/lib.rs)
 
 > **Граница документа.** Это дизайн сценариев и механик, а не реализация.
 > Всё, что не существует в v1 и помечено как **«предлагаемое»**, требует
 > отдельного ADR/обновления спецификации и карточек VIT-55/VIT-54/VIT-46 и
 > других. JSON-схема v1 отклоняет неизвестные поля (`deny_unknown_fields`),
 > поэтому предлагаемые поля нельзя просто добавить в существующие файлы
-> `scenarios/*.json`. Числа ниже — параметры экспериментов/предложения, а не
+> `assets/scenarios/*.json`. Числа ниже — параметры экспериментов/предложения, а не
 > магические константы движка.
 
 ## 1. Резюме
@@ -139,7 +139,7 @@
 
 ### 3.1. Поля, химия и аудит
 
-- **Скалярные каналы** (`FieldChannel::ALL`, [field.rs](../../crates/vitagene-world/src/field.rs)):
+- **Скалярные каналы** (`FieldChannel::ALL`, [field.rs](../../crates/sim/world/src/field.rs)):
   `Light`, `Nutrients`, `Temperature`, `Toxins`, `Oxygen`, `CarbonDioxide`,
   `Signal`.
   - Материальные каналы материального аудита: `Nutrients`, `Toxins`,
@@ -147,7 +147,7 @@
   - Нематериальные: `Light` (внешняя энергия), `Temperature` (состояние
     среды), `Signal` (информационный носитель, исключён из материального
     аудита политикой v1).
-- **Химия** ([chemistry/config.rs](../../crates/vitagene-chemistry/src/config.rs)):
+- **Химия** ([chemistry/config.rs](../../crates/sim/chemistry/src/config.rs)):
   детерминированная двойная буферизация (Jacobi), диффузия, опциональная
   адвекция, распад. В `SimConfig::default` включены диффузия: `Light = 1/16`,
   `Nutrients = 1/8`, `Toxins = 1/16`, `Signal = 1/4`; распад только
@@ -178,7 +178,7 @@
 
 ### 3.2. Реакции и метаболизм
 
-Каталог v1 — девять данных-реакций (`0..=8`, [catalog.rs](../../crates/vitagene-metabolism/src/catalog.rs)),
+Каталог v1 — девять данных-реакций (`0..=8`, [catalog.rs](../../crates/sim/metabolism/src/catalog.rs)),
 из них клеточно исполняемые — все, кроме реакции 7 (окруженческая
 `decomposition`, сейчас нигде не запускается):
 
@@ -197,7 +197,7 @@
 Единицы: `1E = 65536 raw`, `1u = 256 raw`, `1q = 65536 raw`; потенциалы
 `F=64u/q`, `B=M=D=48u/q`, `X=32u/q`, `N=0`. Реакции запускаются не отдельным
 `REACT`, а типизированными намерениями `ABSORB`/`SYNTHESIZE`/`CONVERT` через
-`apply_intent` ([engine.rs](../../crates/vitagene-metabolism/src/engine.rs));
+`apply_intent` ([engine.rs](../../crates/sim/metabolism/src/engine.rs));
 на клетку за метаболический тик — не более одного поглощения на канал и не
 более 1q на вид реакции, порядок исполнения `0,2,1,3,4,5,6,8`. Ёмкости по
 умолчанию: энергия 4096u, `N/F/B/D` по 16q, `M` 8q, `X` 8q.
@@ -206,7 +206,7 @@
 
 ### 3.3. Восприятие, GeneVM и намерения
 
-- `SenseInputs` ([sim.rs](../../crates/vitagene-scheduler/src/sim.rs),
+- `SenseInputs` ([sim.rs](../../crates/runtime/scheduler/src/sim.rs),
   `build_sense_inputs`) заполняет каналы `Nutrients`, `Energy`, `Light`,
   `Temperature`, `Oxygen`, `Toxins`, `Biomass` (клеточный `b_raw`),
   `Water = 0`, `Integrity`, `Age`, `Neighbors` (число соседей в радиусе
@@ -257,7 +257,7 @@
   `Extinct`. Смерть доступна, в частности, по `MaintenanceUnpaid`,
   `MembraneRuptured`, `DamageLimitExceeded` (последние два пока не
   провоцируются окружающей средой в v1).
-- **G2 `g2_detritivore`** ([g2_detritivore.asm](../../genomes/reference/g2_detritivore.asm)):
+- **G2 `g2_detritivore`** ([g2_detritivore.asm](../../assets/genomes/reference/g2_detritivore.asm)):
   `ABSORB 4` + `CONVERT R0,4,0` (реакция 2). При наличии `D` даёт примерно
   `+40u` энергии и `8u` тепла на 1q `D` (в README указано `+19u` чистыми за
   6 базовых тиков с учётом VM и поддержки), без `D` гибнет от
@@ -266,7 +266,7 @@
 
 ### 3.5. Сценарии, аналитика и протокол
 
-- `scenarios/README.md` фиксирует схему v1: `name`, `description`,
+- `assets/scenarios/README.md` фиксирует схему v1: `name`, `description`,
   `seeds_planned`, `genome`, `seed`, `ticks`, `initial_cells`, `max_cells`,
   `world_width_cells`, `world_height_cells`, `cell_size_q16`, `chunk_size`,
   `founder_spacing_q16`, `light_q16`, `light_gradient_q16`, `light_gradient`,

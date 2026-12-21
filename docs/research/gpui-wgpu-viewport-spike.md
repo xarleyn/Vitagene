@@ -7,7 +7,7 @@
 - **Связанные документы:** [ADR-0004](../adr/0004-viewport-rendering-strategy.md),
   [ADR-0001](../adr/0001-gpui-as-visual-shell.md),
   [docs/06](../06-interface-gpui.md),
-  [crates/vitagene-gpu/README.md](../../crates/vitagene-gpu/README.md)
+  [crates/runtime/gpu/README.md](../../crates/runtime/gpu/README.md)
 
 ## 1. Краткий вывод
 
@@ -23,7 +23,7 @@
    спайком) **не имеет DX11-бэкенда**: есть `dx12`, `vulkan`, `gles`, `metal`,
    `wgpu`/`webgpu`, `wgsl`. Общего `wgpu::Device` с GPUI на Windows нет; отдельный
    offscreen-девайс — реальность, а не предположение.
-4. Минимальный прототип `crates/vitagene-gpu` **собран, покрыт тестами и запущен** на
+4. Минимальный прототип `crates/runtime/gpu` **собран, покрыт тестами и запущен** на
    этой машине: offscreen-градиент → copy в staging-буфер → readback → упаковка в
    BGRA8 → байты, пригодные для `gpui::RenderImage::new(...)`.
    Замеры round-trip на дискретном адаптере (300 кадров, 30 прогрева, серийно по кадру):
@@ -122,18 +122,18 @@ readback-байтов, потребителю (например, `apps/desktop`)
   реального GPU-рендера. Отдельного публичного «offscreen GPU context» в GPUI 0.3.0
   на Windows нет — наш спайк создаёт собственный `wgpu::Device`/`Queue`.
 
-## 3. Прототип в `crates/vitagene-gpu`
+## 3. Прототип в `crates/runtime/gpu`
 
 Файлы:
 
-- `crates/vitagene-gpu/src/lib.rs` — экспорт API;
-- `crates/vitagene-gpu/src/offscreen.rs` — `OffscreenRenderer`, `RenderedFrame`,
+- `crates/runtime/gpu/src/lib.rs` — экспорт API;
+- `crates/runtime/gpu/src/offscreen.rs` — `OffscreenRenderer`, `RenderedFrame`,
   `FramePixelFormat`, `OffscreenError`, упаковка строк и тесты;
-- `crates/vitagene-gpu/examples/offscreen_readback.rs` — замер round-trip.
+- `crates/runtime/gpu/examples/offscreen_readback.rs` — замер round-trip.
 
 Зависимости: `wgpu = "31.0.1"` (та же версия уже в `Cargo.lock` как зависимость
 `gpui_renderer_wgpu`) и `pollster = "0.4.0"` (уже в `Cargo.lock`). `gpui` и `image`
-в `crates/vitagene-gpu` **не добавлялись** — соблюдается ADR-0001 (ни один
+в `crates/runtime/gpu` **не добавлялись** — соблюдается ADR-0001 (ни один
 `crates/*` не зависит от `gpui`). `Cargo.lock` изменён только записью зависимостей
 пакета `vitagene-gpu` (+4 строки).
 

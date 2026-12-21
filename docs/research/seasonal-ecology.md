@@ -85,7 +85,7 @@ G0 и сутками по 12 тактов. Сравниваем хеши и фа
 | Год с D, без ремонта | `f37003c21806a0f52390d7c2b5c597be45c5cea485277de2987a81add6624d14` |
 | Год с D, с ремонтом | `d35eba9ca8ef2bc670b94c987d7dadabfcd39af353a42f69a9abc4849a50b0a9` |
 
-Повторить [опыт](../../crates/vitagene-scheduler/tests/seasonal_ecology.rs)
+Повторить [опыт](../../crates/runtime/scheduler/tests/seasonal_ecology.rs)
 и проверки границ можно из корня проекта.
 
 ```sh

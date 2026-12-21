@@ -94,7 +94,7 @@
 ## 4. Визуальная спецификация
 
 Финальные значения v1 зафиксированы константами `FX_*_MS` в
-`crates/vitagene-render/src/fx.rs` (см. сводную таблицу §4.6); easing —
+`crates/runtime/render/src/fx.rs` (см. сводную таблицу §4.6); easing —
 `ease-out` для расширения/полёта, `ease-in` для сжатия/растворения,
 `ease-in-out` для тихого сжатия смерти, `linear` для импульса с реальной
 задержкой.
@@ -442,11 +442,11 @@ UPDATE_VITAGENE_GOLDENS=1 cargo test -p vitagene-protocol --test vfx_event_exten
 
 Golden-артефакты:
 
-- `crates/vitagene-render/tests/goldens/fx/manifest.txt` — канонические
+- `crates/runtime/render/tests/goldens/fx/manifest.txt` — канонические
   блоки дескрипторов (геометрия, глифы, тайминги, LOD, reduced motion,
   `short_description`/`aria_text`) и FNV-1a digest на кейс; повторный запуск
   без изменений байт-идентичен.
-- `crates/vitagene-protocol/tests/fixtures/legacy_event_batch_v1.bin`,
+- `crates/runtime/protocol/tests/fixtures/legacy_event_batch_v1.bin`,
   `legacy_event_batch_v2.bin` — побайтовые golden старых v1/v2 событий.
 
 Известные ограничения v1:

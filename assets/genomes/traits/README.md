@@ -77,9 +77,9 @@
 родителям, включая изменившие программу. Здесь различаются и стартовые
 места, и соседи, поэтому для сравнения одного признака используйте пары.
 
-[Проверки сценариев](../../apps/headless/tests/trait_variants.rs)
+[Проверки сценариев](../../../apps/headless/tests/trait_variants.rs)
 загружают программы из встроенной библиотеки при пустом каталоге.
-[ADR-0049](../../docs/adr/0049-workshop-traits.md) описывает границы опыта.
+[ADR-0049](../../../docs/adr/0049-workshop-traits.md) описывает границы опыта.
 
 ```sh
 cargo test --locked --offline -p vitagene-headless --test trait_variants -- --nocapture

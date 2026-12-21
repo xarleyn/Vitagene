@@ -186,4 +186,4 @@
   `PopulationMetrics` и не требуют изменений протокольных DTO или
   планировщика.
 
-Спецификация: [docs/07-evolution-analytics.md](../../docs/07-evolution-analytics.md).
+Спецификация: [docs/07-evolution-analytics.md](../../../docs/07-evolution-analytics.md).

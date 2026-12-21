@@ -7,9 +7,9 @@ UI + headless controller (VIT-142), интегрирован в `apps/desktop`
 snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портретов
 `vitagene-render`/`vitagene-ui-phenotype` (VIT-141). Крейт read-only: не
 обращается к симуляции, не меняет мир, RNG или `state_hash`, не зависит от
-`apps/desktop` и `crates/vitagene-ui-editor`. Интеграция в `apps/desktop`
+`apps/desktop` и `crates/ui/editor`. Интеграция в `apps/desktop`
 выполнена через типизированный публичный API (см. «Интеграция в desktop»);
-`crates/vitagene-ui-editor/**` не изменялся.
+`crates/ui/editor/**` не изменялся.
 
 ## Публичный API
 
@@ -255,7 +255,7 @@ snapshot-bound DTO `vitagene-protocol` v2.2 (VIT-138/139/140) и портрет�
 
 ## Ограничения и честные границы
 
-- Крейт не зависит от `apps/desktop`, `crates/vitagene-ui-editor`,
+- Крейт не зависит от `apps/desktop`, `crates/ui/editor`,
   `SimHost`/`SimBridge`: интеграция в desktop живёт в
   `apps/desktop/src/leaderboard_ui.rs` и работает только через типизированный
   публичный API (запросы, ответы, события, команда/хоткей). Demo-backend
@@ -313,7 +313,7 @@ selection/hover), отсутствие текста <11 px, реальные п�
 совпадают с `render_preview`), PHN1-подиум, a11y-дерево AccessKit и
 виртуализация 10 000 строк.
 
-Спецификация: [docs/06-interface-gpui.md](../../docs/06-interface-gpui.md)
-(§6.11), [docs/protocol/sim-protocol-v2-queries.md](../../docs/protocol/sim-protocol-v2-queries.md)
-(§5.10), [ADR-0021](../../docs/adr/0021-cell-careers-and-leaderboards.md),
+Спецификация: [docs/06-interface-gpui.md](../../../docs/06-interface-gpui.md)
+(§6.11), [docs/protocol/sim-protocol-v2-queries.md](../../../docs/protocol/sim-protocol-v2-queries.md)
+(§5.10), [ADR-0021](../../../docs/adr/0021-cell-careers-and-leaderboards.md),
 VIT-142.

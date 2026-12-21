@@ -535,7 +535,7 @@ Anti-Goodhart checks (pre-registered):
   pseudoreplication forks / multiple testing:
 
 Artifacts / bundle:
-  pre_registration.json + hash; seeds.json; scenarios/; runs/; metrics/;
+  pre_registration.json + hash; seeds.json; assets/scenarios/; runs/; metrics/;
   scorecard/leaderboard snapshots and query replies; checkpoints/; replay/;
   provenance sidecar refs; aggregates/all_seeds.csv + summary; deviations.log;
   docs/11 report draft; human reviewer field (never auto-VERIFIED):

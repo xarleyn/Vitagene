@@ -24,9 +24,9 @@ perf-пример); живая интеграция с Simulation/scheduler — 
 - Никогда не аппроксимирует восстановленное состояние и не удаляет pins молча.
 - Не зависит от GPUI и крейтов симуляции.
 
-Спецификация: [docs/persistence-spec.md](../../docs/persistence-spec.md),
-[docs/protocol/save-format-v1.md](../../docs/protocol/save-format-v1.md),
-[ADR-0005](../../docs/adr/0005-persistence-cas-and-vgs.md).
+Спецификация: [docs/persistence-spec.md](../../../docs/persistence-spec.md),
+[docs/protocol/save-format-v1.md](../../../docs/protocol/save-format-v1.md),
+[ADR-0005](../../../docs/adr/0005-persistence-cas-and-vgs.md).
 
 ## Реализованные API (P0–P4)
 

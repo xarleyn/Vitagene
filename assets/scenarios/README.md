@@ -19,7 +19,7 @@
 | `name` | string | имя сценария для вывода |
 | `description` | string | необязательное описание (метаданные, в `SimConfig` не входят) |
 | `seeds_planned` | array u64 | необязательный список планируемых seed серии (метаданные для Run Manifest) |
-| `ruleset_version` | u32? | `1` — Legacy, `2` — Ecology по умолчанию, `3` — экспериментальный профиль с [геометрией деления](../docs/adr/0029-division-geometry-and-attachment-pairs.md), [переносом генов и меток](../docs/adr/0030-transfer-gene-references-and-marks.md) и [физикой 2](../docs/adr/0031-periodic-coordinates-and-contact-grid.md). `4` наследует профиль 3 и включает [круговорот газов](../docs/adr/0034-breathing-lagoon.md). Версия правил выбирается независимо от версии JSON |
+| `ruleset_version` | u32? | `1` — Legacy, `2` — Ecology по умолчанию, `3` — экспериментальный профиль с [геометрией деления](../../docs/adr/0029-division-geometry-and-attachment-pairs.md), [переносом генов и меток](../../docs/adr/0030-transfer-gene-references-and-marks.md) и [физикой 2](../../docs/adr/0031-periodic-coordinates-and-contact-grid.md). `4` наследует профиль 3 и включает [круговорот газов](../../docs/adr/0034-breathing-lagoon.md). Версия правил выбирается независимо от версии JSON |
 | `founders` | array object? | **v2**: упорядоченный список `{genome, count?}`; `count` (>=1, по умолчанию 1) задаёт число слотов-основателей; сумма слотов = `initial_cells` (если `initial_cells` не задан — выводится из суммы); повторы меняют только численность, не поведение |
 | `founder_positions_q16` | array? | **v2**: явные детерминированные позиции в порядке слотов (`{x_q16, y_q16}` или `[x_q16, y_q16]`); длина = числу слотов; нормируются границей мира и входят в genesis digest/манифест |
 | `founder_layout` | string? | **v2**. По умолчанию `lattice` размещает одну решётку. `four_shoals` делит список между четырьмя решётками. Обе раскладки исключают явные позиции. Для `explicit` нужны `founders` и `founder_positions_q16`. |
@@ -67,7 +67,7 @@
 на g0, добавь в объект сценария `"surface_compatibility_enabled": true`,
 `"puncture_min_surface_similarity_q16": 0` и `"digest_min_surface_similarity_q16": 0`.
 Порог выбора родственников задаётся отдельно.
-[Решение для «Лагуны», KIN1 и проверка на эталонных геномах](../docs/research/surface-compatibility-living.md).
+[Решение для «Лагуны», KIN1 и проверка на эталонных геномах](../../docs/research/surface-compatibility-living.md).
 
 Химия полей в JSON не переопределяется (используются значения
 `SimConfig::default`: диффузия света 1/16, нутриентов 1/8, токсинов 1/16,
@@ -98,7 +98,7 @@ smoke-прогонов без скрытых дотаций; полные дли
 
 ```sh
 for f in s4_predation_detritus s5_parasitism_transfer s6_mutualism_crossfeeding s7_toxin_inhibition s8_seasonal_closed_cycle; do
-  cargo run -q -p vitagene-headless -- --scenario "scenarios/$f.json" --summary-every 0
+  cargo run -q -p vitagene-headless -- --scenario "assets/scenarios/$f.json" --summary-every 0
 done
 ```
 
@@ -125,7 +125,7 @@ done
 
 ```sh
 for f in s9_family_predation s10_swarm_cohesion s11_green_beard; do
-  cargo run -q -p vitagene-headless -- --scenario "scenarios/$f.json" --summary-every 0
+  cargo run -q -p vitagene-headless -- --scenario "assets/scenarios/$f.json" --summary-every 0
 done
 # Вариант порога 49152 и kin-мутаций 10% (ppm 100000): скопируйте s9 в temp,
 # добавьте "kin_relatedness_threshold_q16": 49152, "mutation_enabled": true,
@@ -151,7 +151,7 @@ done
 16 клеток, 8 рождений, 0 смертей. Баланс массы и энергии сходится на каждом тике.
 
 ```sh
-cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.json
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/genesis_phototroph.json
 ```
 
 Ожидаемые строки: `scenario=genesis_phototroph`, `final: tick=120 live_cells=16
@@ -162,14 +162,14 @@ births=8 deaths=0 ... genomes=1 lineage_nodes=1`, `audit: ... balanced=true`.
 **«Живые проливы»** открываются при запуске настольного приложения
 и по флагу `--living-straits`. Правила 8, зерно 43, 128 клеток, девять
 программ на четырёх отмелях с шагом 4. Сторона поля 768 единиц.
-Стрелки над водой показывают [течения](../docs/research/local-currents.md).
-За сезон сдвигаются [кормовые участки](../docs/research/migrating-resources.md).
+Стрелки над водой показывают [течения](../../docs/research/local-currents.md).
+За сезон сдвигаются [кормовые участки](../../docs/research/migrating-resources.md).
 Кнопка «Питание и сигналы» в инспекторе помогает найти их и наблюдать
 за [Следопытом и Попутчиком](../genomes/navigation/README.md).
 
 ```sh
 cargo run --locked --release -p vitagene-desktop -- --living-straits --start-paused
-cargo run --locked --release -p vitagene-headless -- --scenario scenarios/living_straits.json --ticks 14400 --no-timing
+cargo run --locked --release -p vitagene-headless -- --scenario assets/scenarios/living_straits.json --ticks 14400 --no-timing
 ```
 
 ### `tidal_archipelago.json`
@@ -181,11 +181,11 @@ cargo run --locked --release -p vitagene-headless -- --scenario scenarios/living
 распад останков даёт яд. На старте у каждого участка 24 q питания,
 6 q кислорода и 32 q углекислого газа. Во время игры пополнений извне нет.
 Предел 16 384 клетки защищает от переполнения. [Проверка влияния запасов
-и предела](../docs/research/tidal-archipelago.md).
+и предела](../../docs/research/tidal-archipelago.md).
 
 ```sh
 cargo run --locked --release -p vitagene-desktop -- --start-paused
-cargo run --locked --release -p vitagene-headless -- --scenario scenarios/tidal_archipelago.json --ticks 19200 --no-timing
+cargo run --locked --release -p vitagene-headless -- --scenario assets/scenarios/tidal_archipelago.json --ticks 19200 --no-timing
 ```
 
 ### `open_lagoon.json`
@@ -212,10 +212,10 @@ cargo run --locked --release -p vitagene-headless -- --scenario scenarios/tidal_
 переключает наблюдение между недавними переработчиками любого происхождения.
 
 [Геномы и пороги голода](../genomes/reference/README.md#родство-и-большая-лагуна) ·
-[Сравнение двух миров за 36 000 тиков](../benchmarks/lagoon-2026-12-20.md)
+[Сравнение двух миров за 36 000 тиков](../../qa/benchmarks/lagoon-2026-12-20.md)
 
 ```sh
-cargo run --locked --release -p vitagene-headless -- --scenario scenarios/open_lagoon.json --ticks 36000 --no-timing
+cargo run --locked --release -p vitagene-headless -- --scenario assets/scenarios/open_lagoon.json --ticks 36000 --no-timing
 cargo test --locked -p vitagene-headless --test scenario_launch_parity
 cargo test --locked -p vitagene-scheduler --test nearest_partner_behavior -- scavenger
 ```
@@ -230,7 +230,7 @@ cargo test --locked -p vitagene-scheduler --test nearest_partner_behavior -- sca
 
 ```sh
 cargo run --locked --release -p vitagene-desktop -- --guarded-lagoon --start-paused
-cargo run --locked --release -p vitagene-headless -- --scenario scenarios/guarded_lagoon.json --ticks 3600 --no-timing
+cargo run --locked --release -p vitagene-headless -- --scenario assets/scenarios/guarded_lagoon.json --ticks 3600 --no-timing
 ```
 
 Выберите режим «Активность». На восьмом тике нажмите «Выброс»,
@@ -239,7 +239,7 @@ cargo run --locked --release -p vitagene-headless -- --scenario scenarios/guarde
 можно найти по полю токсинов. Ближайший чужак может оказаться мирным.
 Первую тревогу можно потратить впустую.
 
-[Три программы, цена ошибки и сравнение с контролем](../docs/research/guarded-lagoon-results.md)
+[Три программы, цена ошибки и сравнение с контролем](../../docs/research/guarded-lagoon-results.md)
 
 ### `filter_bay.json`
 
@@ -252,7 +252,7 @@ cargo run --locked --release -p vitagene-headless -- --scenario scenarios/guarde
 
 ```sh
 cargo run --locked --release -p vitagene-desktop -- --filter-bay --start-paused
-cargo run --locked --release -p vitagene-headless -- --scenario scenarios/filter_bay.json --ticks 3600 --summary-every 60 --gas-region 11,11
+cargo run --locked --release -p vitagene-headless -- --scenario assets/scenarios/filter_bay.json --ticks 3600 --summary-every 60 --gas-region 11,11
 ```
 
 Пройдите до восьмого тика. В «Активности» нажмите «Сбор X», «Очистка»
@@ -260,25 +260,25 @@ cargo run --locked --release -p vitagene-headless -- --scenario scenarios/filter
 На слое «Токсины» сравните центры пятен в ячейках (11, 11) и (21, 21)
 с водой у других косяков. В лаборатории доступны обе новые программы.
 
-[Стоимость защиты и сравнение с отключённой очисткой](../docs/research/filter-bay-results.md)
+[Стоимость защиты и сравнение с отключённой очисткой](../../docs/research/filter-bay-results.md)
 
 ### `breathing_lagoon.json`
 
 Четыре отмели, 64 основателя, чередование 240 тиков света и 60 тиков
 темноты. При запуске с числом 42 в бухте на востоке карты меньше O₂.
-Проследите [первые сутки](../docs/research/breathing-lagoon-genomes.md)
-или сравните [шесть миров к концу 60-х суток](../docs/research/breathing-lagoon-results.md).
+Проследите [первые сутки](../../docs/research/breathing-lagoon-genomes.md)
+или сравните [шесть миров к концу 60-х суток](../../docs/research/breathing-lagoon-results.md).
 Чтобы воспроизвести контроль без мутаций, в копии сценария установите
 `mutation_enabled` в `false`.
 
 ```sh
 cargo run --release -p vitagene-desktop -- --breathing-lagoon --start-paused
-cargo run --release -p vitagene-headless -- --scenario scenarios/breathing_lagoon.json --ticks 300 --summary-every 60 --gas-region 61,37
+cargo run --release -p vitagene-headless -- --scenario assets/scenarios/breathing_lagoon.json --ticks 300 --summary-every 60 --gas-region 61,37
 ```
 
 ### `pulse_corona.json`
 
-**Пульс короны** использует [правила 11](../docs/adr/0053-circulation.md)
+**Пульс короны** использует [правила 11](../../docs/adr/0053-circulation.md)
 и [геном G29](../genomes/reference/g29_pulse.asm). По живым связям могут
 идти четыре независимых потока. Ночью выручает запас топлива. Во время
 роста и после повреждения клетки запрашивают доступную энергию, биомассу
@@ -323,7 +323,7 @@ G29 заменяем отдельные команды открытия кана
 ```sh
 cargo test -p vitagene-scheduler --lib circulation_tests -- --nocapture
 cargo test -p vitagene-headless --test solar_corona pulse_ -- --nocapture
-cargo run --release -p vitagene-headless -- --scenario scenarios/pulse_corona.json --ticks 18000 --no-timing
+cargo run --release -p vitagene-headless -- --scenario assets/scenarios/pulse_corona.json --ticks 18000 --no-timing
 ```
 
 Если задана `VITAGENE_PULSE_DEMO_DIR`, проверка переносимости сохранит
@@ -333,7 +333,7 @@ cargo run --release -p vitagene-headless -- --scenario scenarios/pulse_corona.js
 ### `mending_corona.json`
 
 **Регенерация короны** — 25 клеток с [геномом G28](../genomes/reference/g28_suture.asm)
-и [правилами 9](../docs/adr/0051-wound-closure.md). Клетки на краю раны
+и [правилами 9](../../docs/adr/0051-wound-closure.md). Клетки на краю раны
 подтягиваются к свободным местам. Соседи передают им биомассу и материал
 мембраны по связям. Дочерние клетки получают оставшиеся следы разрыва
 и продолжают заживление в глубину.
@@ -373,7 +373,7 @@ cargo test -p vitagene-headless --test solar_corona -- --nocapture
 
 ### `living_corona.json`
 
-**Живая корона** использует [правила 7](../docs/adr/0042-living-membrane.md).
+**Живая корона** использует [правила 7](../../docs/adr/0042-living-membrane.md).
 В центре стартуют 25 клеток с [геномом G27](../genomes/reference/g27_mantle.asm).
 Рядом два охотника G10 и два солнцееда G3. Укрепление соседей по связи
 расходуется при укусе или проколе. На первых 120 тиках клетки №3 и №11
@@ -397,7 +397,7 @@ cargo test -p vitagene-headless --test solar_corona -- --nocapture
 
 ```sh
 cargo run --release -p vitagene-desktop -- --living-corona --start-paused
-cargo run --release -p vitagene-headless -- --scenario scenarios/living_corona.json --ticks 2784 --no-timing
+cargo run --release -p vitagene-headless -- --scenario assets/scenarios/living_corona.json --ticks 2784 --no-timing
 cargo test -p vitagene-headless --test solar_corona -- --nocapture
 ```
 
@@ -418,11 +418,11 @@ cargo test -p vitagene-headless --test solar_corona -- --nocapture
 На тике 1800 все 32 живые клетки образуют один организм с 74 связями.
 Позднее колония может разделиться при старении основателей.
 
-Запуск с исходной расстановкой и [проверка обмена](../apps/headless/tests/solar_corona.rs)
+Запуск с исходной расстановкой и [проверка обмена](../../apps/headless/tests/solar_corona.rs)
 
 ```sh
 cargo run --release -p vitagene-desktop -- --solar-corona --start-paused
-cargo run --release -p vitagene-headless -- --scenario scenarios/solar_corona.json --ticks 1800 --summary-every 60 --no-timing
+cargo run --release -p vitagene-headless -- --scenario assets/scenarios/solar_corona.json --ticks 1800 --summary-every 60 --no-timing
 cargo test --release -p vitagene-headless --test solar_corona -- --nocapture
 ```
 
@@ -430,7 +430,7 @@ cargo test --release -p vitagene-headless --test solar_corona -- --nocapture
 мире. Начальная геометрия «Короны» здесь не задаётся.
 
 ```sh
-cargo run --release -p vitagene-headless -- --genome genomes/reference/g26_corona.asm --cells 1 --ticks 1800 --summary-every 300
+cargo run --release -p vitagene-headless -- --genome assets/genomes/reference/g26_corona.asm --cells 1 --ticks 1800 --summary-every 300
 ```
 
 ### `desktop_living.json`
@@ -442,7 +442,7 @@ cargo run --release -p vitagene-headless -- --genome genomes/reference/g26_coron
 (20 000 ppm), предел популяции — 1024 живые клетки.
 
 Параметр `"founder_roster": "lagoon"` задаёт два повтора
-[списка из 32 позиций](../crates/vitagene-scheduler/src/host.rs).
+[списка из 32 позиций](../../crates/runtime/scheduler/src/host.rs).
 В нём 15 разных [программ из библиотеки G0–G15](../genomes/reference/README.md).
 G2 в стартовую популяцию не входит. G8 перерабатывает детрит, G6, G7 и G13
 образуют связи, G10 охотится на соседей. Миксотрофы G11, G12, G14 и G15
@@ -457,7 +457,7 @@ G2 в стартовую популяцию не входит. G8 перераб
 ```sh
 cargo test --locked -p vitagene-headless --test scenario_launch_parity
 cargo test --locked -p vitagene-scheduler --lib -- desktop_living_scenario
-cargo run -q -p vitagene-headless -- --scenario scenarios/desktop_living.json --ticks 6000 --summary-every 1000
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/desktop_living.json --ticks 6000 --summary-every 1000
 ```
 
 ### `dark_starvation.json`
@@ -469,7 +469,7 @@ cargo run -q -p vitagene-headless -- --scenario scenarios/desktop_living.json --
 закрыт.
 
 ```sh
-cargo run -q -p vitagene-headless -- --scenario scenarios/dark_starvation.json
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/dark_starvation.json
 ```
 
 Ожидаемые строки: `final: tick=140 live_cells=0 births=0 deaths=8 ...`,
@@ -487,10 +487,10 @@ cargo run -q -p vitagene-headless -- --scenario scenarios/dark_starvation.json
 
 ```sh
 # Короткий прогон для проверки (полный мир и 36000 тиков — вне unit-тестов)
-cargo run -q -p vitagene-headless -- --scenario scenarios/s1_light_gradient.json \
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/s1_light_gradient.json \
   --width 32 --height 32 --cells 8 --ticks 30 --summary-every 0
 # Быстрый прогон на полном 512×512 (инициализация мира заметна в debug)
-cargo run -q -p vitagene-headless -- --scenario scenarios/s1_light_gradient.json \
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/s1_light_gradient.json \
   --ticks 4 --summary-every 0
 ```
 
@@ -507,9 +507,9 @@ headless-прогоном на тике 0: `matter_total_raw = 57534578688` со
 обоих сценариев).
 
 ```sh
-cargo run -q -p vitagene-headless -- --scenario scenarios/s2_patchy_nutrients.json \
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/s2_patchy_nutrients.json \
   --width 32 --height 32 --cells 8 --ticks 60 --summary-every 0
-cargo run -q -p vitagene-headless -- --scenario scenarios/s2_uniform_control.json \
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/s2_uniform_control.json \
   --width 32 --height 32 --cells 8 --ticks 60 --summary-every 0
 ```
 
@@ -522,7 +522,7 @@ cargo run -q -p vitagene-headless -- --scenario scenarios/s2_uniform_control.jso
 `tick % 600`); на тике 600 снова светлая фаза.
 
 ```sh
-cargo run -q -p vitagene-headless -- --scenario scenarios/s3_periodic_stress.json \
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/s3_periodic_stress.json \
   --width 32 --height 32 --cells 8 --ticks 600 --summary-every 0
 ```
 
@@ -551,5 +551,5 @@ cargo build --release -p vitagene-headless
 VIT-113; длинные серии S4–S8, источники/стоки и импульсы через host v2,
 острова для видообразования и полный `ruleset_hash`-отчёт остаются
 следующими шагами. См.
-[docs/03-world-chemistry-metabolism.md](../docs/03-world-chemistry-metabolism.md)
-и [docs/adr/0009-economy-v1.md](../docs/adr/0009-economy-v1.md).
+[docs/03-world-chemistry-metabolism.md](../../docs/03-world-chemistry-metabolism.md)
+и [docs/adr/0009-economy-v1.md](../../docs/adr/0009-economy-v1.md).

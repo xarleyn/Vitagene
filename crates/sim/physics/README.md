@@ -18,6 +18,6 @@
 Проверить узкие миры, углы тора, крупные разреженные карты и оба
 порядка тел можно командой `cargo test --locked -p vitagene-physics`.
 
-Подробнее в [ADR-0031](../../docs/adr/0031-periodic-coordinates-and-contact-grid.md),
-разделах о [мире](../../docs/03-world-chemistry-metabolism.md)
-и [связях](../../docs/05-multicellularity-and-intelligence.md).
+Подробнее в [ADR-0031](../../../docs/adr/0031-periodic-coordinates-and-contact-grid.md),
+разделах о [мире](../../../docs/03-world-chemistry-metabolism.md)
+и [связях](../../../docs/05-multicellularity-and-intelligence.md).

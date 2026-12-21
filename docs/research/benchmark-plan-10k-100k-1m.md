@@ -23,13 +23,13 @@
   [ADR-0004](../adr/0004-viewport-rendering-strategy.md),
   [ADR-0006](../adr/0006-simulation-contract.md),
   [ADR-0010](../adr/0010-distribution-ready-invariants.md),
-  [benchmarks/README.md](../../benchmarks/README.md),
+  [qa/benchmarks/README.md](../../qa/benchmarks/README.md),
   [apps/headless/README.md](../../apps/headless/README.md),
-  [scenarios/README.md](../../scenarios/README.md),
-  [crates/vitagene-scheduler/README.md](../../crates/vitagene-scheduler/README.md),
-  [crates/vitagene-persistence/README.md](../../crates/vitagene-persistence/README.md),
-  [crates/vitagene-gpu/README.md](../../crates/vitagene-gpu/README.md),
-  [crates/vitagene-render/README.md](../../crates/vitagene-render/README.md)
+  [assets/scenarios/README.md](../../assets/scenarios/README.md),
+  [crates/runtime/scheduler/README.md](../../crates/runtime/scheduler/README.md),
+  [crates/runtime/persistence/README.md](../../crates/runtime/persistence/README.md),
+  [crates/runtime/gpu/README.md](../../crates/runtime/gpu/README.md),
+  [crates/runtime/render/README.md](../../crates/runtime/render/README.md)
 
 > **Границы документа.** Здесь нет новых измерений и нет обещаний
 > производительности: существующие числа процитированы из документов и README
@@ -48,15 +48,15 @@
   измеряется только вокруг шагов симуляции, `state_hash` считается после
   замера. Флага `--workers`, разбивки по фазам и отдельного JSON для бенчмарка
   сейчас нет; `--report-json` с `--bench` несовместим.
-- `crates/vitagene-persistence/examples/persistence_perf.rs` — ручной smoke
+- `crates/runtime/persistence/examples/persistence_perf.rs` — ручной smoke
   P4-пути: синтетический снапшот (`--pages 10000` по умолчанию, поддержаны
   `10000` и `100000` страниц), замеряет build/commit/load/verify/storage_usage/
   GC и печатает размеры/дедупликацию. Это reference-путь без scheduler barrier.
-- `crates/vitagene-gpu/examples/offscreen_readback.rs` — замер offscreen `wgpu`
+- `crates/runtime/gpu/examples/offscreen_readback.rs` — замер offscreen `wgpu`
   render + readback: прогретые 30 кадров, `--frames N` (по умолчанию 300),
   разрешения 1920×1080 и 2560×1440, печатает avg/median/p95/max/fps/readback
   payload. Бэкенд задаётся явно через `WGPU_BACKEND` (`vulkan` или `dx12`).
-- В `benchmarks/` сейчас только [README.md](../../benchmarks/README.md):
+- В `qa/benchmarks/` сейчас только [README.md](../../qa/benchmarks/README.md):
   Criterion-инфраструктуры, конфигов и результатов ещё нет. В `Cargo.lock`
   `criterion` 0.8.2 и `rayon` присутствуют только транзитивно (через
   зависимости GPUI/тулчейна); ни один крейт workspace не объявляет их прямыми
@@ -81,7 +81,7 @@
 пройден, а ограничители — однопоточный обход `BTreeMap`, аллокации
 `GeneVm::run_tick` на клетку-тик и `BTreeMap`-бакеты в физике.
 
-Из [crates/vitagene-persistence/README.md](../../crates/vitagene-persistence/README.md)
+Из [crates/runtime/persistence/README.md](../../crates/runtime/persistence/README.md)
 (debug-прогон 10k страниц, 20 013 объектов, Windows): commit ~148 с из-за
 синхронного fsync на каждый объект, load ~1.3 с, verify_checkpoint ~1.3 с, GC
 ~2.2 с. Это измерение reference-пути, не обещание производительности.
@@ -106,15 +106,15 @@
 | --- | --- |
 | [02-architecture.md](../02-architecture.md), §2.10 | Уровни масштабирования: первый прототип — 1 000; MVP — 10 000; оптимизированная CPU-версия — 100 000; гибридная CPU/GPU-версия — 1 000 000; экспериментальная серверная версия — 10 000 000+. «Проверяются бенчмарками, а не обещаются заранее». |
 | [02-architecture.md](../02-architecture.md), §2.10 | Пример нагрузки GeneVM: 10 тыс. клеток × 30 Гц × 32 инструкции = 9,6 млн инструкций/с; 100 тыс. — 96 млн/с (без физики, химии, сенсоров и рендеринга). «Это расчёт, а не измеренный бенчмарк». |
-| [02-architecture.md](../02-architecture.md), §2.10 | Ориентир оборудования разработки: GPU 12 ГБ, эталонном ПК; реальные пределы фиксируются в `benchmarks/` (Criterion) и профилируются Tracy. |
+| [02-architecture.md](../02-architecture.md), §2.10 | Сводки замеров публикуются в `qa/benchmarks/`. |
 | [08-roadmap-and-quality.md](../08-roadmap-and-quality.md), этап 1 | 10 000 клеток в базовой симуляции на эталонном ПК (CPU reference mode), стабильный тик, аудит массы/энергии без невязок, воспроизводимый прогон по seed+конфигу; deterministic thread-count тест 1/2/4/8 потоков → одинаковый `state_hash`; DTO/снапшоты без runtime handles. |
 | [08-roadmap-and-quality.md](../08-roadmap-and-quality.md), этап 3 | Окно GPUI показывает живой мир (≥1 000 клеток, цель 10 000 клеток при ≥60 FPS на эталонном ПК); UI не блокирует симуляцию. |
 | [08-roadmap-and-quality.md](../08-roadmap-and-quality.md), этап 8 | Оптимизированная CPU-версия держит 100 000 клеток; гибридная CPU/GPU — 1 000 000 (на эталонном ПК, с отчётом бенчмарка); checkpoint/restore 100k укладывается в измеренные цели после профилирования; parity `Reference`/`Local Parallel` по `state_hash`; GPU только в валидированном Determinism Profile (`GPU_FIXED_VALIDATED_V1` после проверок против `CPU_FIXED_REFERENCE_V1`). |
-| [08-roadmap-and-quality.md](../08-roadmap-and-quality.md), §8.4 | Без бенчмарка в `benchmarks/` с описанием железа, конфигурации, размера мира и профиля нагрузки никаких обещаний; сравнение «до/после» обязательно; фиксировать p50/p95 времени кадра/тика/сохранения, RSS, размер данных; сначала CPU reference path. |
+| [08-roadmap-and-quality.md](../08-roadmap-and-quality.md), §8.4 | Без бенчмарка в `qa/benchmarks/` с описанием железа, конфигурации, размера мира и профиля нагрузки никаких обещаний; сравнение «до/после» обязательно; фиксировать p50/p95 времени кадра/тика/сохранения, RSS, размер данных; сначала CPU reference path. |
 | [06-interface-gpui.md](../06-interface-gpui.md), §6.7 | Этап A: ≥60 FPS при 10 000 клеток (release), замеры обязательны; жёсткого SLA по задержкам сверх этой цели нет (§6.9). Synthetic demo: ~120 FPS при 10 000 клеток, viewport CPU ~4.7 мс/кадр — «это демо, не симуляция» (§6.9). |
 | [persistence-spec.md](../persistence-spec.md), P4 | Бенчмарки 10k/100k/1M клеток, низкий/высокий churn, повторяющиеся геномы, плотные поля. Отчёт: capture pause p50/p95, wall time сохранения, время restore, пик RSS, raw/stored bytes, уникальные байты на checkpoint, время и пропускная способность GC. Начальная цель для 100k: capture pause p95 ≤ 50 мс и save/restore ≤ 5 с на документированном железе; цель аспирационная и пересматривается по замерам, «никаких жёстких обещаний производительности до бенчмарков». |
 | [persistence-spec.md](../persistence-spec.md), §6–7 | Autosave — каждые 5 реальных минут или каждые 10 000 тиков (что раньше); generation — каждые 100 шагов медианной глубины; retention: 10 autosave, часовые 24 ч, дневные 7 дней, недельные 4 недели, до 20 milestone; квоты 10/12 GiB. Иллюстративная оценка 100k × 256 сырых байт = 25,6 МБ, 1M = 256 МБ — не гарантия; 10% churn и 3:1 сжатие нельзя закладывать в приёмочные тесты. |
-| [benchmarks/README.md](../../benchmarks/README.md) | Правила: сравнивать «до/после» на одном железе и конфиге; фиксировать число клеток, тик/с, инструкций VM/с, p50/p95 времени тика и кадра вьюпорта, RSS, время save/restore/GC, размер данных; персистентность — P4 10k/100k/1M, churn, повторяющиеся геномы, плотные поля; без бенчмарка оптимизация не считается выполненной. |
+| [qa/benchmarks/README.md](../../qa/benchmarks/README.md) | Правила: сравнивать «до/после» на одном железе и конфиге; фиксировать число клеток, тик/с, инструкций VM/с, p50/p95 времени тика и кадра вьюпорта, RSS, время save/restore/GC, размер данных; персистентность — P4 10k/100k/1M, churn, повторяющиеся геномы, плотные поля; без бенчмарка оптимизация не считается выполненной. |
 
 ## 2. Матрица конфигураций
 
@@ -148,12 +148,12 @@
 рождения и смерти активны, `max_cells` ограничивает рост (предлагается
 `max_cells = 2*N + 16`), мир достаточен для популяции (например, для E10K —
 фиксированный явный конфиг, а не обязательно 224×224; мир и seed замораживаются
-в `benchmarks/configs` на этапе VIT-30). Обязательно отчитывать:
+в `qa/benchmarks/configs` на этапе VIT-30). Обязательно отчитывать:
 `live_cells` в начале/конце/среднее/минимум по окну, `births`, `deaths`,
 `mutations`, `vm_instructions`, `balanced`. Прогон, где популяция вымерла или
 просела ниже целевого N, не может засчитываться как «N клеток».
 
-**Сценарии S1–S3.** В текущих JSON (`scenarios/s1_light_gradient*.json`,
+**Сценарии S1–S3.** В текущих JSON (`assets/scenarios/s1_light_gradient*.json`,
 `s2_patchy_nutrients.json`, `s2_uniform_control.json`,
 `s3_periodic_stress.json`) миры 512×512, 256 основателей, 36000 тиков,
 `chunk_size = 16`, мутации выключены (`mutation_enabled = false`,
@@ -161,7 +161,7 @@
 - полный прогон S1/S2/S2-uniform/S3 на подмножестве seed (например, первый seed
   серии: 1000/2000/3000) в nightly/release;
 - короткие прогоны (малый мир/тики) для CI-дыма, как в
-  [scenarios/README.md](../../scenarios/README.md);
+  [assets/scenarios/README.md](../../assets/scenarios/README.md);
 - отдельную **evolving-вариацию** S1–S3 с явно включёнными мутациями и
   зафиксированным `mutation_rate_ppm` (это новый конфиг, его нужно объявить в
   отчёте, а не молча менять канонический JSON).
@@ -228,7 +228,7 @@ checkpoint/`SimFrame`/`CellPage` при `workers=1` vs `8`
 
 Замерять per-phase длительности (мс, p50/p95 по тикам и суммарную долю от
 тика) для фаз конвейера [02-architecture.md](../02-architecture.md) и
-[crates/vitagene-scheduler/README.md](../../crates/vitagene-scheduler/README.md):
+[crates/runtime/scheduler/README.md](../../crates/runtime/scheduler/README.md):
 
 | Фаза (идентификатор в JSON) | Частота | Что измеряется |
 | --- | --- | --- |
@@ -356,7 +356,7 @@ batch GeneVM на фиксированном наборе состояний, `E
 Scheduler/SimBridge, readback/GPUI и поведение при 10k/100k в полном цикле.
 
 **End-to-end (макробенчмарки).** Расширение `vitagene-headless --bench` (или
-отдельный harness/скрипт в `benchmarks/`, не ломающий детерминизм и
+отдельный harness/скрипт в `qa/benchmarks/`, не ломающий детерминизм и
 `--report-json`): полный тик-цикл `Simulation::step`, реальные сценарии,
 память процесса, многопоточность, сохранение/восстановление, рендер. Каждый
 end-to-end запуск — отдельный процесс (чистый allocator/кэши, честный пик RSS),
@@ -426,14 +426,14 @@ end-to-end запуск — отдельный процесс (чистый allo
 
 - Каждая строка отчёта содержит точную команду запуска (CLI + env) и
   `benchmark_id`; будущие harness-команды должны быть задокументированы в
-  `benchmarks/README.md` и CLI README.
+  `qa/benchmarks/README.md` и CLI README.
 - Артефакты: JSON-отчёт (схема §7.2), stdout/stderr-лог, сырые перцентили/
   histogram (если объём большой — отдельный файл), Criterion `target/criterion`
   (или сохранённый каталог), опционально Tracy-трейс; для персистентности —
   каталог репозитория/размеры объектов; для рендера — бэкенд/адаптер/формат.
 - Предлагаемая раскладка (создаётся в VIT-30, не в этом документе):
-  `benchmarks/configs/<benchmark_id>.json`, `benchmarks/baselines/<date>/...`,
-  `benchmarks/results/<date>/<benchmark_id>/run-<n>.json`. Baseline-числа
+  `qa/benchmarks/configs/<benchmark_id>.json`, `qa/benchmarks/baselines/<date>/...`,
+  `qa/benchmarks/results/<date>/<benchmark_id>/run-<n>.json`. Baseline-числа
   коммитятся как JSON + краткая Markdown-сводка с командами; сырые тяжёлые
   артефакты (traces) — по политике репозитория.
 - В каждом измеряемом прогоне проверяется `balanced == true` (аудит
@@ -480,7 +480,7 @@ baseline (в пределах шума) после каждого этапа VIT
 сейчас зафиксировано только то, что полный эволюционный gate на 10k ещё не
 пройден, а baseline 10k passive — 62.3 тик/с.
 
-- Конфигурация `E10K` заморожена в `benchmarks/configs` (мир, seed-набор,
+- Конфигурация `E10K` заморожена в `qa/benchmarks/configs` (мир, seed-набор,
   стартовый геном G0, мутации включены, `max_cells`, длительность прогрева и
   окна, число повторов), релизная сборка и одинаковые условия для всех сравниваемых версий.
 - **Метрика:** `ticks_per_sec` полного тика без `state_hash` и без рендера
@@ -547,8 +547,8 @@ baseline (в пределах шума) после каждого этапа VIT
 
 ### 7.1. Markdown-отчёт
 
-Предлагаемый шаблон (файл в `benchmarks/results/.../report.md` или сводка в
-`benchmarks/README.md` рядом с JSON):
+Предлагаемый шаблон (файл в `qa/benchmarks/results/.../report.md` или сводка в
+`qa/benchmarks/README.md` рядом с JSON):
 
 1. **Заголовок:** дата, `benchmark_id`, версия/сборка, карточка/цель,
    длительность и ссылка на JSON-артефакты.
@@ -741,7 +741,7 @@ baseline (в пределах шума) после каждого этапа VIT
 | Карточка | Что делает | Зависимости | Артефакт / критерий выхода |
 | --- | --- | --- | --- |
 | **VIT-64** | Этот план: матрица, метрики, методика, гейты, JSON-схема; сверка с существующими целями и ограничениями | — | `docs/research/benchmark-plan-10k-100k-1m.md`; согласование матрицы с VIT-30/57/28/35 |
-| **VIT-30** | Инфраструктура бенчмарков: явная зависимость `criterion` (зафиксированная версия), harness в `benchmarks/` (или расширение `--bench`/отдельный бинарь), per-phase таймеры/счётчики, JSON-вывод, сбор RSS, фикстуры/конфиги, baseline-артефакты и команды; первые baseline-замеры 1k/10k passive + G0/короткие S1–S3 | VIT-64; для `rayon` — VIT-57/ADR | Criterion-набор и end-to-end прогоны воспроизводимы одной командой; JSON по схеме §7.2; baseline 1k/10k passive и активный G0 зафиксированы; сравнение «до/после» работает |
+| **VIT-30** | Инфраструктура бенчмарков: явная зависимость `criterion` (зафиксированная версия), harness в `qa/benchmarks/` (или расширение `--bench`/отдельный бинарь), per-phase таймеры/счётчики, JSON-вывод, сбор RSS, фикстуры/конфиги, baseline-артефакты и команды; первые baseline-замеры 1k/10k passive + G0/короткие S1–S3 | VIT-64; для `rayon` — VIT-57/ADR | Criterion-набор и end-to-end прогоны воспроизводимы одной командой; JSON по схеме §7.2; baseline 1k/10k passive и активный G0 зафиксированы; сравнение «до/после» работает |
 | **VIT-32** | Ворота одинакового `state_hash` при `workers=1/2/4/8`, чанках/лейнах `1/7/64/256`, провокации порядка завершения, побайтовом равенстве DTO/checkpoint; `FirstDivergence`-диагностика при расхождении | исполнение фаз/план потоков из VIT-57 (или заглушка workers=1 до него) | Зелёная матрица §6.1 [parallel-determinism-design.md](parallel-determinism-design.md); без неё результаты параллельного бэкенда не публикуются |
 | **VIT-57** | Этапы 0–4 дизайна: golden-база/замеры, dense SoA-арены, batch GeneVM + явный пул Rayon, параллельные фазы по профилю, решение по RNG/эволюции; ADR при добавлении `rayon`/изменении RNG-семантики | VIT-30 (baseline), VIT-32 (ворота), ADR по зависимостям/RNG | Criterion и end-to-end «до/после» на каждом этапе; `workers=1` без регрессии; VIT-32 зелёный; **E10K ≥60 тик/с** по §6.1; byte-equality golden/checkpoint; отчёт с фазами и памятью |
 | **VIT-28** | Этап B/C вьюпорта: offscreen `wgpu`, readback/внешняя текстура, интеграция с `apps/desktop`; бенчмарк `R-OFF`/`R-READBACK`/`R-E2E` (1080p/1440p, Vulkan/Dx12, явный `WGPU_BACKEND`); GPU compute — только после Determinism Profile | VIT-30 (общий отчёт), VIT-52 (спайк уже дал readback-числа), VIT-57 (если sim+render вместе), ADR-0004/0010 | Замеры `offscreen_readback` в общем JSON-формате; end-to-end FPS/задержки GPUI при 10k (цель ≥60 FPS из docs/06); проверка неизменности `state_hash` при включённом рендере; GPU-режимы помечены по детерминизму |
@@ -778,5 +778,5 @@ baseline-замеры `state_hash` выпускаются вместе с ADR.
   baseline-числа (git/артефакты CI), и как учитывать GPU-драйверы/адаптеры
   при сравнении между машинами.
 - Изменение формата отчёта/схемы — только через `schema_version` и заметку в
-  `benchmarks/README.md`; канонические форматы сохранений и `state_hash` v1
+  `qa/benchmarks/README.md`; канонические форматы сохранений и `state_hash` v1
   этим планом не затрагиваются.

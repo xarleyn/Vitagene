@@ -24,7 +24,7 @@
   авторитетный владелец состояния; MCP-адаптер и будущие Research jobs —
   клиенты/подчинённые хоста, а не владельцы мира
   ([ADR-0011](../adr/0011-synapse-agent-access-and-skills.md), раздел 1;
-  `SimHost` в [host.rs](../../crates/vitagene-scheduler/src/host.rs)).
+  `SimHost` в [host.rs](../../crates/runtime/scheduler/src/host.rs)).
   Политика и квоты проверяются на хосте, а не в промпте, skill, клиенте или
   аргументах tool call.
 - **Наблюдение не меняет мир.** Запросы/чтение не потребляют RNG, не входят в
@@ -32,7 +32,7 @@
   хоста; они не попадают в симуляцию, checkpoint и replay.
 - **Провенанс — sidecar.** `ProvenanceRecordV1` и `ClientIdentityV1`
   (`Claimed`/`Verified`) уже определены в
-  [sim_v2.rs](../../crates/vitagene-protocol/src/sim_v2.rs) и
+  [sim_v2.rs](../../crates/runtime/protocol/src/sim_v2.rs) и
   [sim-protocol-v2-extensions.md](../protocol/sim-protocol-v2-extensions.md) §7.
   `ActorId`, `session_id`, `ProposalId`, `ApprovalReferenceV1`,
   `IdempotencyKey`, `content_hash` — внешние метаданные; они не входят в
@@ -54,16 +54,16 @@
 
 | Существующий факт | Где | Значение |
 | --- | --- | --- |
-| `RepoLimits { soft_quota_bytes, hard_quota_bytes }` | [retention.rs](../../crates/vitagene-persistence/src/retention.rs) | soft **10 GiB** (`DEFAULT_SOFT_QUOTA_BYTES`), hard **12 GiB** (`DEFAULT_HARD_QUOTA_BYTES`) |
-| `StorageUsage` | [retention.rs](../../crates/vitagene-persistence/src/retention.rs) | `logical_bytes`, `unique_raw_bytes`, `shared_bytes`, `physical_object_bytes`, `catalog_bytes`, `staging_bytes`, `overhead_bytes`, `physical_bytes`, `pressure` |
-| `QuotaPressure` | [retention.rs](../../crates/vitagene-persistence/src/retention.rs) | `Ok` / `SoftExceeded` / `HardExceeded` |
-| `RetentionPolicy` | [retention.rs](../../crates/vitagene-persistence/src/retention.rs) | последние 10 автосейвов на ветку, часовые 24 ч, дневные 7 д, недельные 4 недели, ≤20 незакреплённых milestone-ов, `protect_tagged = true` |
-| Защита пинов | [persistence-spec.md](../persistence-spec.md) §7, [retention.rs](../../crates/vitagene-persistence/src/retention.rs) | защищённые checkpoint-ы никогда не удаляются молча; превышение отражается как `protected_excess`/`QuotaPressure` |
-| Жёсткая квота после записи | [retention.rs](../../crates/vitagene-persistence/src/retention.rs) | `enforce_hard_quota_after_write`: резерв `4 KiB + 256 B × объектов` каталога; ошибка `PersistenceError::QuotaExceeded { kind, required_bytes, limit_bytes }` |
-| GC | [gc.rs](../../crates/vitagene-persistence/src/gc.rs) | grace period 24 ч (`DEFAULT_GC_GRACE_PERIOD_SECS`), staging max age 24 ч, активные leases пиннят объекты; удаляются только непомеченные объекты после grace |
-| Ошибки wire | [sim-protocol-v1.md](../protocol/sim-protocol-v1.md) §5, [registry.rs](../../crates/vitagene-protocol/src/sim/registry.rs) | `SimErrorCode`: `QuotaExceeded = 13`, `InsufficientResources = 14`, `NoSpace = 15`, `Busy = 6`, `RequestIdConflict = 9`, `InvalidState = 1` |
+| `RepoLimits { soft_quota_bytes, hard_quota_bytes }` | [retention.rs](../../crates/runtime/persistence/src/retention.rs) | soft **10 GiB** (`DEFAULT_SOFT_QUOTA_BYTES`), hard **12 GiB** (`DEFAULT_HARD_QUOTA_BYTES`) |
+| `StorageUsage` | [retention.rs](../../crates/runtime/persistence/src/retention.rs) | `logical_bytes`, `unique_raw_bytes`, `shared_bytes`, `physical_object_bytes`, `catalog_bytes`, `staging_bytes`, `overhead_bytes`, `physical_bytes`, `pressure` |
+| `QuotaPressure` | [retention.rs](../../crates/runtime/persistence/src/retention.rs) | `Ok` / `SoftExceeded` / `HardExceeded` |
+| `RetentionPolicy` | [retention.rs](../../crates/runtime/persistence/src/retention.rs) | последние 10 автосейвов на ветку, часовые 24 ч, дневные 7 д, недельные 4 недели, ≤20 незакреплённых milestone-ов, `protect_tagged = true` |
+| Защита пинов | [persistence-spec.md](../persistence-spec.md) §7, [retention.rs](../../crates/runtime/persistence/src/retention.rs) | защищённые checkpoint-ы никогда не удаляются молча; превышение отражается как `protected_excess`/`QuotaPressure` |
+| Жёсткая квота после записи | [retention.rs](../../crates/runtime/persistence/src/retention.rs) | `enforce_hard_quota_after_write`: резерв `4 KiB + 256 B × объектов` каталога; ошибка `PersistenceError::QuotaExceeded { kind, required_bytes, limit_bytes }` |
+| GC | [gc.rs](../../crates/runtime/persistence/src/gc.rs) | grace period 24 ч (`DEFAULT_GC_GRACE_PERIOD_SECS`), staging max age 24 ч, активные leases пиннят объекты; удаляются только непомеченные объекты после grace |
+| Ошибки wire | [sim-protocol-v1.md](../protocol/sim-protocol-v1.md) §5, [registry.rs](../../crates/runtime/protocol/src/sim/registry.rs) | `SimErrorCode`: `QuotaExceeded = 13`, `InsufficientResources = 14`, `NoSpace = 15`, `Busy = 6`, `RequestIdConflict = 9`, `InvalidState = 1` |
 | `SimV2ErrorV1` | [sim-protocol-v2-extensions.md](../protocol/sim-protocol-v2-extensions.md) §6 | `Core(SimErrorCode)` либо `Extension(SimV2ExtensionCode)`; расширение уже занимает коды `1..=10`, новые коды не добавляем без отдельного ADR |
-| `JobStateV1`/`JobStatusV1` | [reply.rs](../../crates/vitagene-protocol/src/sim/reply.rs) | это статус **save-job** (`Queued`/`Writing`/`Committed`/`Failed`), а не job бюджета/исследования; его не переопределяем |
+| `JobStateV1`/`JobStatusV1` | [reply.rs](../../crates/runtime/protocol/src/sim/reply.rs) | это статус **save-job** (`Queued`/`Writing`/`Committed`/`Failed`), а не job бюджета/исследования; его не переопределяем |
 
 **Вывод.** Модель из этого документа — **надстройка учёта** над существующей
 persistence-квотой: она не заменяет `RepoLimits`, `RetentionPolicy` и GC и не
@@ -457,7 +457,7 @@ Fair-share не меняет детерминизм: меняется тольк
   `Adjust` или подделать ledger; heartbeat/watermark отправляет только
   супервизор хоста; kill sandbox освобождает слот и незадействованный резерв.
 - **Чистка:** временные файлы/staging sandbox имеют TTL (предложение — 24 ч,
-  как `DEFAULT_STAGING_MAX_AGE_SECS` в [gc.rs](../../crates/vitagene-persistence/src/gc.rs));
+  как `DEFAULT_STAGING_MAX_AGE_SECS` в [gc.rs](../../crates/runtime/persistence/src/gc.rs));
   после завершения/падения супервизор удаляет временный каталог, а
   зарегистрированные артефакты либо становятся durable (и списываются), либо
   удаляются как staging.
@@ -537,7 +537,7 @@ P2+ (см. [persistence-spec.md](../persistence-spec.md) и follow-up
    пересчитывается сканированием sidecar-каталогов и каталога репозитория —
    расхождение закрывается `Adjust` с причиной.
 4. Очистить осиротевшие staging/временные файлы sandbox старше TTL (аналог
-   `cleanup_staging_locked` в [gc.rs](../../crates/vitagene-persistence/src/gc.rs))
+   `cleanup_staging_locked` в [gc.rs](../../crates/runtime/persistence/src/gc.rs))
    и осиротевшие sandbox-процессы (по PID/Job Object/lease); не удалять
    зарегистрированные/запиненные артефакты.
 5. Сверить ledger с `StorageUsage` репозитория (по `WorldRepository`) и
@@ -824,11 +824,11 @@ Checkpoint-before/after получают **приоритетный резерв
 - [threat-model.md](threat-model.md),
   [mcp-and-agent-host.md](mcp-and-agent-host.md)
 - Код для сверки (только чтение):
-  [retention.rs](../../crates/vitagene-persistence/src/retention.rs),
-  [gc.rs](../../crates/vitagene-persistence/src/gc.rs),
-  [error.rs](../../crates/vitagene-persistence/src/error.rs),
-  [sim_v2.rs](../../crates/vitagene-protocol/src/sim_v2.rs),
-  [registry.rs](../../crates/vitagene-protocol/src/sim/registry.rs),
-  [reply.rs](../../crates/vitagene-protocol/src/sim/reply.rs),
-  [manifest.rs](../../crates/vitagene-protocol/src/manifest.rs),
-  [host.rs](../../crates/vitagene-scheduler/src/host.rs)
+  [retention.rs](../../crates/runtime/persistence/src/retention.rs),
+  [gc.rs](../../crates/runtime/persistence/src/gc.rs),
+  [error.rs](../../crates/runtime/persistence/src/error.rs),
+  [sim_v2.rs](../../crates/runtime/protocol/src/sim_v2.rs),
+  [registry.rs](../../crates/runtime/protocol/src/sim/registry.rs),
+  [reply.rs](../../crates/runtime/protocol/src/sim/reply.rs),
+  [manifest.rs](../../crates/runtime/protocol/src/manifest.rs),
+  [host.rs](../../crates/runtime/scheduler/src/host.rs)

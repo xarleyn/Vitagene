@@ -23,7 +23,7 @@
 - Baseline 2026-12-19 (до VIT-57, commit `7beb82b`): P1K 718.98 ticks/s,
   P10K 61.68 ticks/s, E10K 9.37 ticks/s, workers=1, sparse-поля
   ([17-benchmark-harness.md](../17-benchmark-harness.md));
-- VIT-57 (10k evolving gate, `crates/vitagene-bench/README.md`): E10K 106.28
+- VIT-57 (10k evolving gate, `qa/bench/README.md`): E10K 106.28
   ticks/s (медиана 5 прогонов, p50 6.16 мс / p95 30.95 мс; до — 8.61), P10K
   208.78 ticks/s, E10K workers 2/4/8 — 103.87 / 101.02 / 113.23 ticks/s,
   `state_hash` совпадает; параллельна только chunked VM-фаза, плотные
@@ -43,7 +43,7 @@
 
 ### 2.1. API и лимиты
 
-Новый модуль [`crates/vitagene-scheduler/src/viewport_capture.rs`](../../crates/vitagene-scheduler/src/viewport_capture.rs)
+Новый модуль [`crates/runtime/scheduler/src/viewport_capture.rs`](../../crates/runtime/scheduler/src/viewport_capture.rs)
 (публичный `vitagene_scheduler::viewport_capture`):
 
 - `ViewportCaptureLimits { max_cells, max_bonds, max_frame_bytes,
@@ -193,7 +193,7 @@ dense с долей фазы полей ≥ 20% wall-time или недости�
    оценки 1M строить только после P100K и плотных полей.
 
 Рекомендуемые первые артефакты: `P100K` JSON по схеме v1 (без изменения
-schema), отдельный отчёт `docs/research`/`benchmarks/` с железом и командами;
+schema), отдельный отчёт `docs/research`/`qa/benchmarks/` с железом и командами;
 новые поля отчёта вводить только через `schema_version`.
 
 ## 6. Ограничения и follow-up

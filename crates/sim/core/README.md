@@ -17,5 +17,5 @@
 - `#![forbid(unsafe_code)]`.
 - `f32`/`f64` в авторитетном состоянии не используются.
 
-Спецификация: [docs/02-architecture.md](../../docs/02-architecture.md),
-[ADR-0002](../../docs/adr/0002-headless-deterministic-simulation.md).
+Спецификация: [docs/02-architecture.md](../../../docs/02-architecture.md),
+[ADR-0002](../../../docs/adr/0002-headless-deterministic-simulation.md).

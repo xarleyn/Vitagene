@@ -47,12 +47,12 @@
   полный оборот, шаг `4096`) и `SCAN NEIGHBORS` (счётчик соседей, Q16.16, в
   радиусе `max(surface_sensor_radius, 3 * cell.radius)`) уже работают;
   tie-break ближайшего — `(distance_sq, CellId)`.
-- **Поверхностные маркеры.** `crates/vitagene-scheduler/src/surface.rs`:
+- **Поверхностные маркеры.** `crates/runtime/scheduler/src/surface.rs`:
   `SurfaceMarkers` — отсортированное множество BLAKE3-отпечатков имён
   **активных генов** (`SurfaceMarkers::from_genome`; отсутствующий бит
   эпигенома считается активным). `SILENCE`/`EXPRESS` меняют набор;
   `similarity_q16` — Jaccard в Q16.16 (два пустых множества дают `1.0`);
-  `identity_hash` — доменный digest набора. `crates/vitagene-scheduler/src/sim/surface.rs`
+  `identity_hash` — доменный digest набора. `crates/runtime/scheduler/src/sim/surface.rs`
   строит `surface_marker_table`, `surface_similarity_q16`, `sense_inputs`.
 - **Совместимость.** `MechanicsConfig` содержит
   `surface_compatibility_enabled = false`, `attach_min_surface_similarity_raw`
@@ -61,7 +61,7 @@
   (`32768`). При включённой политике VIT-149 действие с Jaccard-сходством
   маркеров ниже порога отклоняется (`surface_compatibility_allows`,
   `record_surface_rejection`, счётчики и capture).
-- **Партнёрский селектор.** `crates/vitagene-scheduler/src/sim/actions.rs`:
+- **Партнёрский селектор.** `crates/runtime/scheduler/src/sim/actions.rs`:
   `selector_candidates` собирает живых соседей в радиусе
   `mechanics.partner_search_radius`, сортирует по `(distance_sq, CellId)`;
   `resolve_partner_selector` отвергает отрицательный селектор, берёт
@@ -75,7 +75,7 @@
 - **Геном и noncoding.** `Genome::noncoding: Vec<u8>` (до
   `MAX_NONCODING_BYTES = 4096`) входит в канонические VGEN-байты и digest
   генома, но не исполняется GeneVM. Кассета `PHN1` (23 байта) лежит в начале
-  `noncoding` (`crates/vitagene-genome/src/phenotype.rs`); её мутационная
+  `noncoding` (`crates/sim/genome/src/phenotype.rs`); её мутационная
   инфраструктура (`mutate_phenotype*`, `PhenotypeMutationConfig`)
   уже отделяет noncoding-мутации от кода. `mutate_crossover` выбирает
   `noncoding` целиком одним `rng.next_bool()`, `integrate_donor_gene`/
@@ -228,7 +228,7 @@ opcode нет.
   `NEAREST_DIR` (максимум скалярного произведения с первым максимумом в
   таблице `DIVISION_DIRECTIONS`), чтобы значения совпадали для одного и того
   же соседа.
-- Вычисление — в `sense_inputs_for_context` (`crates/vitagene-scheduler/src/sim.rs`)
+- Вычисление — в `sense_inputs_for_context` (`crates/runtime/scheduler/src/sim.rs`)
   одним локальным проходом по пространственному индексу (`any_cell_within_radius`,
   O(число соседей) на клетку, без O(N²) и без глобального графа). Поверхностные
   маркеры берутся из уже строящейся таблицы за тик; `KinProfileV1` выводится из

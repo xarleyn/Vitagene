@@ -49,13 +49,13 @@
 
 ## Фикстуры, тесты, команды
 
-- `crates/vitagene-protocol/tests/fixtures/`: `vgo_header_v1.bin`,
+- `crates/runtime/protocol/tests/fixtures/`: `vgo_header_v1.bin`,
   `manifest_v1.bin`, `world_config_v1.bin`, `cell_page_v1.bin`,
   `rng_state_v1.bin`, `scheduler_state_v1.bin`, `sim_*.bin`.
-- `crates/vitagene-persistence/tests/fixtures/`: `world_config_v1.vgo`,
+- `crates/runtime/persistence/tests/fixtures/`: `world_config_v1.vgo`,
   `fixture_checkpoint.vgs`, `fixture_checkpoint.id`.
-- Тесты: `crates/vitagene-protocol/tests/golden_and_fuzz.rs`,
-  `crates/vitagene-persistence/tests/{golden_fixtures,repository,vgs}.rs`
+- Тесты: `crates/runtime/protocol/tests/golden_and_fuzz.rs`,
+  `crates/runtime/persistence/tests/{golden_fixtures,repository,vgs}.rs`
   (`golden_vgs_fixture_validates_and_matches_protocol_manifest`,
   `unchanged_snapshot_creates_no_new_section_objects`,
   `changing_one_page_creates_only_changed_section_object`,

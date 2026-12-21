@@ -11,7 +11,7 @@
   упакованные пиксели BGRA8. Примеры измеряют градиент и сцены с 10 000
   и 100 000 видимых клеток.
 - Вычисления полей остаются на CPU согласно
-  [ADR-0020](../../docs/adr/0020-100k-viewport-capture-and-gpu-field-compute.md).
+  [ADR-0020](../../../docs/adr/0020-100k-viewport-capture-and-gpu-field-compute.md).
 
 ## Измерение отрисовки клеток
 
@@ -21,7 +21,7 @@ cargo run --release -p vitagene-gpu --example viewport_cells_readback -- --frame
 
 Пример проверяет пиксели на двух разрешениях, учитывает память буферов
 и показывает время до получения кадра на CPU. Показ в GPUI в замер
-не входит. [Методика и границы замера](../../docs/research/viewport-cells-readback.md).
+не входит. [Методика и границы замера](../../../docs/research/viewport-cells-readback.md).
 
 ## API спайка
 
@@ -36,7 +36,7 @@ cargo run --release -p vitagene-gpu --example viewport_cells_readback -- --frame
   (опционально `--frames N`, `WGPU_BACKEND=vulkan|dx12`).
 
 Подробности проверки GPUI 0.3, реальные цифры и ограничения:
-[docs/research/gpui-wgpu-viewport-spike.md](../../docs/research/gpui-wgpu-viewport-spike.md).
+[docs/research/gpui-wgpu-viewport-spike.md](../../../docs/research/gpui-wgpu-viewport-spike.md).
 
 ## Границы
 
@@ -46,5 +46,5 @@ cargo run --release -p vitagene-gpu --example viewport_cells_readback -- --frame
 - На Windows/macOS не предполагается общий GPU-девайс с GPUI: на Windows GPUI
   использует D3D11, а `wgpu` 31 — DX12/Vulkan/GL, отдельный offscreen-девайс.
 
-Спецификация: [docs/02-architecture.md](../../docs/02-architecture.md),
-[ADR-0004](../../docs/adr/0004-viewport-rendering-strategy.md).
+Спецификация: [docs/02-architecture.md](../../../docs/02-architecture.md),
+[ADR-0004](../../../docs/adr/0004-viewport-rendering-strategy.md).

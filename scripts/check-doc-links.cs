@@ -1,6 +1,6 @@
 // Relative markdown link checker for Vitagene documentation.
 //
-// Scans docs/**/*.md, root README*, root AGENTS.md and .opencode/**/*.md.
+// Scans project documentation, local agent rules and package READMEs.
 // External URLs, mailto links and pure anchors are ignored; relative file and
 // directory targets must exist. Fenced code blocks and inline code spans are
 // skipped so documentation examples do not produce false positives.
@@ -112,6 +112,7 @@ internal static class DocLinkChecker
 
             Checks relative markdown links in:
               docs/**/*.md
+              apps/**/*.md, crates/**/*.md, assets/**/*.md, qa/**/*.md
               README* (repository root)
               AGENTS.md (repository root)
               .opencode/**/*.md
@@ -169,14 +170,18 @@ internal static class DocLinkChecker
 
         void AddTree(string directory, string pattern)
         {
-            if (Directory.Exists(directory))
+            if (!Directory.Exists(directory)) return;
+            files.AddRange(Directory.GetFiles(directory, pattern));
+            foreach (var child in new DirectoryInfo(directory).EnumerateDirectories())
             {
-                files.AddRange(Directory.GetFiles(directory, pattern, SearchOption.AllDirectories));
+                if (child.Name is "target" or "obj" or "bin" or "node_modules" or ".git"
+                    || child.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                AddTree(child.FullName, pattern);
             }
         }
 
-        AddTree(Path.Combine(root, "docs"), "*.md");
-        AddTree(Path.Combine(root, ".opencode"), "*.md");
+        foreach (var tree in new[] { "docs", ".opencode", "apps", "crates", "assets", "qa" })
+            AddTree(Path.Combine(root, tree), "*.md");
 
         if (Directory.Exists(root))
         {
@@ -604,8 +609,15 @@ internal static class DocLinkChecker
             File.WriteAllText(Path.Combine(fixture, ".opencode", "skills", "demo", "SKILL.md"),
                 "# Skill\n\n[root](../../../README.md)\n");
 
+            foreach (var folder in new[] { "apps/desktop", "crates/sim", "assets/genomes", "qa/fuzz" })
+            {
+                Directory.CreateDirectory(Path.Combine(fixture, folder));
+                File.WriteAllText(Path.Combine(fixture, folder, "README.md"), "[root](../../README.md)");
+            }
+            Directory.CreateDirectory(Path.Combine(fixture, "qa/fuzz/target"));
+            File.WriteAllText(Path.Combine(fixture, "qa/fuzz/target/README.md"), "[generated](missing.md)");
             var valid = ScanFixture(fixture);
-            if (valid.FilesScanned != 4 || valid.Broken.Count != 0)
+            if (valid.FilesScanned != 8 || valid.Broken.Count != 0)
             {
                 Console.Error.WriteLine(
                     $"doc-link-check self-test failed: valid fixture scanned {valid.FilesScanned} files " +

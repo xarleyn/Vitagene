@@ -4,8 +4,8 @@
 переиспользуемые примитивы/виджеты. Единственный источник базовых токенов для
 `apps/desktop` и доменных UI-крейтов `vitagene-ui-*`.
 
-Границы и порядок миграции — в [ADR-0027](../../docs/adr/0027-shared-gpui-ui-kit.md).
-Дизайн-токены нормативно описаны в [`docs/06-interface-gpui.md`](../../docs/06-interface-gpui.md) §6.6.
+Границы и порядок миграции — в [ADR-0027](../../../docs/adr/0027-shared-gpui-ui-kit.md).
+Дизайн-токены нормативно описаны в [`docs/06-interface-gpui.md`](../../../docs/06-interface-gpui.md) §6.6.
 Правила разработки компонентов — в [`AGENTS.md`](AGENTS.md).
 
 ## Границы
@@ -165,10 +165,10 @@ fn toolbar(cx: &mut Context<MyView>) -> impl IntoElement {
   базовые токены реэкспортируются из `vitagene_ui_kit::theme`, desktop вызывает
   `vitagene_ui_kit::init(cx)` при запуске; AccessKit/CVD/contrast-проверки
   остаются в desktop.
-- `crates/vitagene-ui-editor/src/theme.rs`: `TOKEN_*` реэкспортируются из kit,
+- `crates/ui/editor/src/theme.rs`: `TOKEN_*` реэкспортируются из kit,
   синтаксическая `TokenPalette` остаётся в редакторе производной от базовых
   токенов.
-- `crates/vitagene-ui-leaderboard/src/panel.rs`: `LeaderboardTheme::default()`
+- `crates/ui/leaderboard/src/panel.rs`: `LeaderboardTheme::default()`
   строится из `Theme::dark().colors`; публичный `LeaderboardTheme` и
   `PreviewTheme` сохранены.
 - Guard-тест `tests/token_single_source.rs` не даёт вернуть дубли литералов

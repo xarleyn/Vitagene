@@ -19,7 +19,7 @@
 ## Источник кадров
 
 При запуске `SimBridge::spawn_living_scenario()` открывает
-[«Живые проливы»](../../scenarios/living_straits.json) на локальном
+[«Живые проливы»](../../assets/scenarios/living_straits.json) на локальном
 `SimHost`. В мире 768×768 стартуют четыре группы по 32 клетки. После запуска
 приложение отправляет команду `Play`. В режиме «Активность» кнопки «Охота»
 и «Падаль» позволяют следить за последними укусами и переработкой органики.
@@ -32,7 +32,7 @@
 «Большая Лагуна» доступна через `--open-lagoon`, обе прежние Лагуны
 есть в мастере. Для паузы на нулевом такте добавьте `--start-paused`.
 
-**[Пульс короны](../../scenarios/README.md#pulse_coronajson)** показывает
+**[Пульс короны](../../assets/scenarios/README.md#pulse_coronajson)** показывает
 кровообращение. Запустите `--pulse-demo`, приблизьте нижний разрыв и
 включите «Активность». На 150-м тике к ране по нескольким цепочкам
 идут жёлтые молнии энергии, зелёные квадраты биомассы и розовые кольца
@@ -40,7 +40,7 @@
 переносит камеру к отправителям. В мастере или с `--pulse-corona`
 организм начинает с целой ткани.
 
-**[Регенерация короны](../../scenarios/README.md#mending_coronajson)**
+**[Регенерация короны](../../assets/scenarios/README.md#mending_coronajson)**
 показывает, как зарастает рана размером 3×3. Запуск `--mending-demo`
 открывает мир на паузе на тике 120 сразу после потери девяти клеток.
 В «Активности» нажмите «У разрыва», приблизьте ткань и запустите время.
@@ -49,14 +49,14 @@
 последняя клетка в центре. Для старта с целой короной выберите этот мир
 в мастере или передайте `--mending-corona --start-paused`.
 
-**[Живая корона](../../scenarios/README.md#living_coronajson)** есть в
+**[Живая корона](../../assets/scenarios/README.md#living_coronajson)** есть в
 мастере миров. Для запуска на паузе используйте `--living-corona --start-paused`.
 Включите «Активность» и приблизьте клетки. В начале два хищника атакуют
 снизу и слева. «Тревога» выделяет отправителей сигнала, «Защита» показывает
 вклад соседей. На тике 2676 нажмите «У разрыва», а на тике 2782 — «Замена».
 Ещё через два тика у новой клетки появится связь.
 
-**[Солнечная корона](../../scenarios/README.md#solar_coronajson)** доступна
+**[Солнечная корона](../../assets/scenarios/README.md#solar_coronajson)** доступна
 в мастере миров. В лаборатории геномов её программа называется «G26 Солнечная
 корона». Начните на паузе, выберите «Активность» и запустите время.
 «Крупнейшая» найдёт организм, а «Передача» покажет клетки, которые отправляли
@@ -83,7 +83,7 @@ cargo run --release -p vitagene-desktop -- --breathing-lagoon --start-paused
 «На карте только O₂ и CO₂». [Карта первых суток](../../docs/research/breathing-lagoon-genomes.md)
 поможет найти заросль после укуса и участок, где ночью заканчивается O₂.
 
-[Замеры частоты кадров и отрисовки](../../benchmarks/desktop-2026-12-20.md)
+[Замеры частоты кадров и отрисовки](../../qa/benchmarks/desktop-2026-12-20.md)
 
 Если реальный scheduler-host не стартует, используется **явный синтетический fallback**
 `SimBridge::spawn_demo(1)` (`DemoFrameBackend`, `src/demo_world.rs`): детерминированные
@@ -516,7 +516,7 @@ workspace с общим для обоих окон состоянием в `Desk
   переключение/закрытие/новые документы блокируются честным статусом.
 - **Шаблоны.** `Templates` в тулбаре (`New from template`) открывает выбор
   встроенных детерминированных шаблонов `minimal` (`GENE Idle / HALT / END`)
-  и `phototroph` (embedded `genomes/reference/g0_phototroph.asm`); новый tab
+  и `phototroph` (embedded `assets/genomes/reference/g0_phototroph.asm`); новый tab
   создаётся как draft с немедленной официальной валидацией, EN/RU-подписи.
 - **Open/Save/Save As `.asm`.** Диалоги — реальные GPUI 0.3
   `App::prompt_for_paths` / `prompt_for_new_path` (oneshot receiver ждётся в
@@ -702,7 +702,7 @@ detached-окном (v1 показывает одну поверхность з�
   Это handoff для VIT-137 (integration B) и последующих карточек.
 - Тесты `test-support` offscreen не проверяют реальное платформенное IME-
   окно ОС и системный clipboard вне GPUI test-support; data-level
-  `EntityInputHandler`/clipboard покрыты `crates/vitagene-ui-editor/tests/gpui_input.rs`
+  `EntityInputHandler`/clipboard покрыты `crates/ui/editor/tests/gpui_input.rs`
   и desktop-тестами через `TestApp`.
 
 ## VIT-137: IntelliSense, folding-рендер, bracket highlight и Genome Explorer
@@ -804,7 +804,7 @@ ADR-0016). `apps/desktop` только передаёт язык (`EditorViewpor
 - В `POWER_TOOLS_COMMANDS`/палитру добавлены `editor.completion` (`Ctrl+Space`),
   `editor.gotoDefinition` (`F12`), `editor.findReferences` (`Shift+F12`) и
   `settings.genome_explorer_tab`; EN/RU ключи в `i18n/en_6.rs`/`ru_6.rs`.
-- Тесты: `crates/vitagene-ui-editor/tests/assistant_folding.rs` (folding
+- Тесты: `crates/ui/editor/tests/assistant_folding.rs` (folding
   rows/placeholder/hit-test/gutter click, bracket spans/paint, completion
   open/filter/nav/accept/commit_chars/snippet tab-stops/cancel/comment
   suppression, hover/signature/F12/Ctrl+Click/Shift+F12, ambiguous picker) и

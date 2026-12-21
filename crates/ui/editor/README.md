@@ -5,18 +5,18 @@ GPUI-слой представления редактора генома Vitagen
 маркеры, hit-testing и панель **Problems** с quick fixes. Семантическое состояние
 (текст, CST/токены, диагностики, selection, документ, live-валидация и
 quick-fix guard) берёт из headless-ядра
-[`vitagene-genome-editor`](../vitagene-genome-editor/README.md).
+[`vitagene-genome-editor`](../../sim/genome-editor/README.md).
 
 Решение и границы —
-[ADR-0015](../../docs/adr/0015-genome-editor-core-crates.md); контракт —
-[`docs/13-debugger-contract.md`](../../docs/13-debugger-contract.md) §13.14 и
-[`docs/06-interface-gpui.md`](../../docs/06-interface-gpui.md) §6.6/§6.10.
+[ADR-0015](../../../docs/adr/0015-genome-editor-core-crates.md); контракт —
+[`docs/13-debugger-contract.md`](../../../docs/13-debugger-contract.md) §13.14 и
+[`docs/06-interface-gpui.md`](../../../docs/06-interface-gpui.md) §6.6/§6.10.
 
 ## Границы
 
 - Префикс `vitagene-ui-*` разрешает `gpui`/`gpui_platform` по `AGENTS.md`;
   общие design tokens v0 и примитивы приходят из `vitagene-ui-kit`
-  ([ADR-0027](../../docs/adr/0027-shared-gpui-ui-kit.md)), а синтаксическая
+  ([ADR-0027](../../../docs/adr/0027-shared-gpui-ui-kit.md)), а синтаксическая
   палитра редактора остаётся здесь производной от базовых токенов.
 - Зависит от `vitagene-genome-editor` (семантика), `vitagene-genome`
   (`OpcodeCategory`, `InstructionDescriptor`, `Opcode`) и `vitagene-ui-kit`
@@ -472,10 +472,10 @@ patch_bitfield`, `pending_patch/take_pending_patch/apply_pending_patch`,
 вводом `Enter`/`Esc`/`Backspace`/символами (без IME/каретки); unknown opcode
 не исполняется и не подменяется — показывается raw-слово + предупреждение.
 
-Тесты VIT-132: `crates/vitagene-genome-editor/tests/explorer_views.rs` (12
+Тесты VIT-132: `crates/sim/genome-editor/tests/explorer_views.rs` (12
 тестов: сборка/маппинг, multi-word pseudo, unknown opcode, bit-fields,
 ошибка сборки/unverified, selection sync, patch known/unknown/pseudo/field и
-apply/undo) и `crates/vitagene-ui-editor/tests/explorer_panel.rs` (7 тестов:
+apply/undo) и `crates/ui/editor/tests/explorer_panel.rs` (7 тестов:
 модель/раскладка/форматы/локализация, inline-edit/patch/apply, partial map,
 large genome, GPUI smoke рендера и взаимодействия).
 

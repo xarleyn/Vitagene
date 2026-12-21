@@ -1,11 +1,11 @@
 # Правила разработки UI в `vitagene-ui-kit` (GPUI 0.3)
 
 Этот файл — краткая инструкция для AI-агентов и разработчиков, работающих с
-общим UI-крейтом Vitagene (`crates/vitagene-ui-kit`, package
+общим UI-крейтом Vitagene (`crates/ui/kit`, package
 `vitagene-ui-kit`, lib `vitagene_ui_kit`). Общие правила репозитория —
-в корневом [`AGENTS.md`](../../AGENTS.md); архитектурное решение —
-в [ADR-0027](../../docs/adr/0027-shared-gpui-ui-kit.md), дизайн-токены —
-в [`docs/06-interface-gpui.md`](../../docs/06-interface-gpui.md) §6.6.
+в корневом [`AGENTS.md`](../../../AGENTS.md); архитектурное решение —
+в [ADR-0027](../../../docs/adr/0027-shared-gpui-ui-kit.md), дизайн-токены —
+в [`docs/06-interface-gpui.md`](../../../docs/06-interface-gpui.md) §6.6.
 
 ## 1. Границы и зависимости
 
@@ -179,8 +179,8 @@ cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
   рендера. В тестах используй `TestAppContext::single()` +
   `app.update(|cx| vitagene_ui_kit::init(cx))` и `VisualTestContext` /
   `window.draw(app)`; примеры есть в
-  `crates/vitagene-ui-leaderboard/tests/gpui_tests.rs` и
-  `crates/vitagene-ui-kit/tests/theme_contract.rs`.
+  `crates/ui/leaderboard/tests/gpui_tests.rs` и
+  `crates/ui/kit/tests/theme_contract.rs`.
 - Тесты должны проверять инварианты, а не только «не паникует»: значение
   токенов, контраст, роль/aria в a11y-дереве, клики/disabled, фокус и
   клавиатуру, закрытие popover/modal, виртуализацию 10 000 строк.

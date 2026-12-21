@@ -40,7 +40,7 @@
   `GenomeRefV1` или `SnapshotRefV1 + cell_id`, и `GetPhenotypeTable`
   (`0x400A`) с плотными palette/genome-слотами и маппингом всех живых клеток;
   v1 wire-байты, ID-реестры и golden-фикстуры не изменены. Спецификация:
-  [docs/protocol/sim-protocol-v2-queries.md](../../docs/protocol/sim-protocol-v2-queries.md).
+  [docs/protocol/sim-protocol-v2-queries.md](../../../docs/protocol/sim-protocol-v2-queries.md).
 - Аддитивное v2.2-расширение рейтингов (VIT-140, ADR-0021; protocol minor 2):
   `LeaderboardQueryV1` (группа Cells/Genomes/Lineages, фильтры
   жизни/клетки/генома/линии/времени/возраста/наблюдений, сортировка по
@@ -63,7 +63,7 @@
   для новых типов — `UnsupportedMessageSchemaVersion`, неизвестный
   `event_type` — `UnknownMessageType`. Строгая валидация enum-тегов,
   ненулевых id/bond, диапазонов/разбивки урона и `substance/channel`
-  описана в [docs/protocol/sim-protocol-v1.md](../../docs/protocol/sim-protocol-v1.md).
+  описана в [docs/protocol/sim-protocol-v1.md](../../../docs/protocol/sim-protocol-v1.md).
   Побайтовая неизменность старых v1/v2 событий закреплена golden-фикстурами
   `tests/fixtures/legacy_event_batch_v1.bin` и
   `legacy_event_batch_v2.bin` (`tests/vfx_event_extension.rs`, перегенерация —
@@ -91,5 +91,5 @@
 - **Не зависит** от `vitagene-persistence` и крейтов симуляции.
 - Не содержит типов GPUI и внутренних ECS/VM-структур.
 
-Спецификация: [docs/persistence-spec.md](../../docs/persistence-spec.md),
-[docs/protocol/save-format-v1.md](../../docs/protocol/save-format-v1.md).
+Спецификация: [docs/persistence-spec.md](../../../docs/persistence-spec.md),
+[docs/protocol/save-format-v1.md](../../../docs/protocol/save-format-v1.md).

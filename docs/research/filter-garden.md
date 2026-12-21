@@ -12,7 +12,7 @@ VIT-224, 20 декабря 2026 года. Исследовательский о�
 
 ## Прогноз и критерий
 
-Предварительный запуск [сценария](../../scenarios/filter_garden.json) со стартом 42
+Предварительный запуск [сценария](../../assets/scenarios/filter_garden.json) со стартом 42
 служит примером. Для отдельной проверки берём 32 других старта подряд, от 22400
 до 22431. В каждом старте восемь связанных запусков от исходной расстановки.
 После запуска нет подселений, правок поля или геномов. Мутации при делении включены.
@@ -213,7 +213,7 @@ VIT-224, 20 декабря 2026 года. Исследовательский о�
 Из корня репозитория запустите игровой вариант и парную серию.
 
 ```powershell
-cargo run --release --locked --offline -p vitagene-headless -- --scenario scenarios/filter_garden.json --seed 42 --ticks 7200
+cargo run --release --locked --offline -p vitagene-headless -- --scenario assets/scenarios/filter_garden.json --seed 42 --ticks 7200
 cargo test --release --locked --offline -p vitagene-headless --test filter_garden
 cargo test --release --locked --offline -p vitagene-headless --test filter_garden -- --ignored --nocapture --test-threads=1
 ```

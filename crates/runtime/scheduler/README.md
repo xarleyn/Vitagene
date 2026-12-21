@@ -399,7 +399,7 @@ settle/release и активными записями входят в аддит
    Индекс восстанавливается из записей снимка. По завершении фазы
    очищаем очередь и оставшиеся резервы деления.
 
-[Экспериментальный профиль правил 3](../../docs/adr/0029-division-geometry-and-attachment-pairs.md)
+[Экспериментальный профиль правил 3](../../../docs/adr/0029-division-geometry-and-attachment-pairs.md)
 выбирается явно. По умолчанию продолжают действовать правила 2.
 
 ### Аудит сохранения
@@ -656,7 +656,7 @@ pigment/`REINFORCE`, смерть с pose/причиной, разделение
   complete dead), Pareto по двум настраиваемым осям, previews только для
   страницы через эфемерный кэш фенотипа; в `state_hash`/снапшоты/события не
   входят. Полная спецификация — в
-  [docs/protocol/sim-protocol-v2-queries.md](../../docs/protocol/sim-protocol-v2-queries.md)
+  [docs/protocol/sim-protocol-v2-queries.md](../../../docs/protocol/sim-protocol-v2-queries.md)
   §5.10.
 - Реестр резервов ограничен детерминированными ключами и не заменяет
   распределённый транспорт/`PlacementEpoch` (отложены ADR-0010);
@@ -696,14 +696,14 @@ pending при смерти и валидация `MechanicsConfig`/`Morphogenes
 `Unavailable`/`derived`, сортировка чанков, пагинация и валидация limit,
 неизменность `state_hash`/счётчиков/RNG и совпадение с контрольным прогоном.
 
-Спецификация: [docs/02-architecture.md](../../docs/02-architecture.md),
-[ADR-0002](../../docs/adr/0002-headless-deterministic-simulation.md),
-[ADR-0006](../../docs/adr/0006-simulation-contract.md),
-[ADR-0007](../../docs/adr/0007-isa-v1-kept-and-semantics.md),
-[ADR-0009](../../docs/adr/0009-economy-v1.md),
-[ADR-0010](../../docs/adr/0010-distribution-ready-invariants.md),
-[ADR-0020](../../docs/adr/0020-100k-viewport-capture-and-gpu-field-compute.md),
-[docs/persistence-spec.md](../../docs/persistence-spec.md).
+Спецификация: [docs/02-architecture.md](../../../docs/02-architecture.md),
+[ADR-0002](../../../docs/adr/0002-headless-deterministic-simulation.md),
+[ADR-0006](../../../docs/adr/0006-simulation-contract.md),
+[ADR-0007](../../../docs/adr/0007-isa-v1-kept-and-semantics.md),
+[ADR-0009](../../../docs/adr/0009-economy-v1.md),
+[ADR-0010](../../../docs/adr/0010-distribution-ready-invariants.md),
+[ADR-0020](../../../docs/adr/0020-100k-viewport-capture-and-gpu-field-compute.md),
+[docs/persistence-spec.md](../../../docs/persistence-spec.md).
 
 Модуль `viewport_capture` (VIT-101) — bounded/кооперативный захват
 v1-совместимых `SimFrameV1` с явными лимитами клеток/связей/байт/работы,

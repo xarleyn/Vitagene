@@ -30,4 +30,4 @@
 - GPU-ускорение (`vitagene-gpu`) опционально; эталон — CPU.
 - Не знает о UI и рендеринге.
 
-Спецификация: [docs/03-world-chemistry-metabolism.md](../../docs/03-world-chemistry-metabolism.md).
+Спецификация: [docs/03-world-chemistry-metabolism.md](../../../docs/03-world-chemistry-metabolism.md).

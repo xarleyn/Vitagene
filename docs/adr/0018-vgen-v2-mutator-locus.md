@@ -134,8 +134,8 @@ ISA v1 (45 opcode, `ISA_VERSION = 1`) не изменяется.
   локусами и не ISA v2; HGT/crossover не пересобирают локус как отдельный
   рекомбинируемый сегмент (наследуется локус первичного генома); калибровка
   цены fidelity (32u при 1.0) — tuning default, а не биологическая константа.
-- Проверки: `crates/vitagene-genome/tests/vgen_v2.rs`,
-  `crates/vitagene-evolution/tests/unit/lib.rs`,
-  `crates/vitagene-scheduler/tests/unit/mutation_v2_tests.rs`,
-  `crates/vitagene-protocol/tests/unit/snapshot_v2.rs` и общий
+- Проверки: `crates/sim/genome/tests/vgen_v2.rs`,
+  `crates/sim/evolution/tests/unit/lib.rs`,
+  `crates/runtime/scheduler/tests/unit/mutation_v2_tests.rs`,
+  `crates/runtime/protocol/tests/unit/snapshot_v2.rs` и общий
   property/fuzz-прогон мутаций.

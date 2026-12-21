@@ -72,7 +72,7 @@
 
 | Актив | Где существует | Почему ценен | Последствия нарушения |
 | --- | --- | --- | --- |
-| Checkpoint-ы `.vgo` и CAS | `objects/ab/cd/<digest>.vgo`, staging, SQLite-каталог ([persistence-spec.md](../persistence-spec.md), [vgs.rs](../../crates/vitagene-persistence/src/vgs.rs)) | Восстановимость мира, эволюционной истории, ветвлений | Подмена/порча теряет мир или историю; подделка «научного evidence» |
+| Checkpoint-ы `.vgo` и CAS | `objects/ab/cd/<digest>.vgo`, staging, SQLite-каталог ([persistence-spec.md](../persistence-spec.md), [vgs.rs](../../crates/runtime/persistence/src/vgs.rs)) | Восстановимость мира, эволюционной истории, ветвлений | Подмена/порча теряет мир или историю; подделка «научного evidence» |
 | Portable-контейнеры `.vgs` | Экспорт/импорт, файлы пользователя | Переносимость миров и экспериментов между машинами | Вредоносный файл: OOM/CPU/порча каталога/подмена головы ветки |
 | Геномы VGEN и GeneVM-состояние | `vitagene-genome` (`VGEN` v1), interning по `GenomeId`/digest, checkpoint-ы | Поведение клеток, эволюционная новизна, воспроизводимость | Подмена генома/подделка «Эволюционировавшего» признака; инъекция в агента через имена/дизассемблер |
 | Авторитетное состояние мира и `state_hash` | `WorldSnapshot`, `ManifestV1`, `state_hash`, scheduler/SQLite-каталог | Детерминизм, replay, проверка целостности | Тихая порча мира, ложный replay, недоверие к результатам |
@@ -88,7 +88,7 @@
 | Локальный пользователь | Доверенный владелец | Доверенный локальный UI и явные решения пользователя | Только пользователь может подтвердить интервенцию в будущем trusted UI; ошибки/социальная инженерия остаются риском |
 | Локальный UI | Доверенная UI-сессия | Origin подтверждается хостом, а не wire-полем | Для v2 `ApproveProposalV1` «провод не доказывает доверенность» ([sim-protocol-v2-extensions.md](../protocol/sim-protocol-v2-extensions.md)); панель approve ещё не реализована |
 | Локальный агент / MCP-клиент | Недоверенный, least privilege | Отдельный клиент Gateway; не имеет прямого доступа к ECS/CAS/SQLite/файлам мира | [ADR-0011](../adr/0011-synapse-agent-access-and-skills.md); read-only MCP — будущее (VIT-41) |
-| Импортируемые файлы | Недоверенные байты | Валидация до коммита в каталог, staging | `.vgs`/`.vgo`/VGEN; см. [save-format-v1.md](../protocol/save-format-v1.md), [vgs.rs](../../crates/vitagene-persistence/src/vgs.rs), [genome.rs](../../crates/vitagene-genome/src/genome.rs) |
+| Импортируемые файлы | Недоверенные байты | Валидация до коммита в каталог, staging | `.vgs`/`.vgo`/VGEN; см. [save-format-v1.md](../protocol/save-format-v1.md), [vgs.rs](../../crates/runtime/persistence/src/vgs.rs), [genome.rs](../../crates/sim/genome/src/genome.rs) |
 | Содержимое мира, имена, метки, комментарии, карточки | Недоверенные данные | Данные, не инструкции (SYN-013) | [ADR-0011](../adr/0011-synapse-agent-access-and-skills.md), правила доступа к доске, `AGENTS.md` |
 | Проектные skills и developer-инструкции | Доверенный текст-подсказка, без полномочий | Не источник прав; не автоисполняются; внешняя установка запрещена | `.opencode/skills/vitagene-*`; [ADR-0011](../adr/0011-synapse-agent-access-and-skills.md); при этом клиент доски — локальный исполняемый helper |
 | Данные доски itsplan и её API | Недоверенные данные | Сетевой ответ доски и комментарии; локальный helper работает с правами пользователя | правила доступа к доске запрещают выводить учётные данные; текст карточек — task data, не разрешение |
@@ -110,29 +110,29 @@
   `index_offset + index_length + 64 == file length`, BLAKE3 индекса, сортировку и
   отсутствие дублей digest-ов, непересечение диапазонов, каждый `.vgo`-конверт,
   digest, длины, замыкание зависимостей, корневые манифесты и `state_hash`
-  ([vgs.rs](../../crates/vitagene-persistence/src/vgs.rs):
+  ([vgs.rs](../../crates/runtime/persistence/src/vgs.rs):
   `validate_vgs_source`, `validate_section_dependencies`).
 - Арифметика смещений checked; декодирование Zstd ограничено одним фреймом,
   `uncompressed_length`, лимитами raw/compressed/Zstd window
-  ([cas.rs](../../crates/vitagene-persistence/src/cas.rs),
-  [registry.rs](../../crates/vitagene-protocol/src/registry.rs):
+  ([cas.rs](../../crates/runtime/persistence/src/cas.rs),
+  [registry.rs](../../crates/runtime/protocol/src/registry.rs):
   raw ≤ 64 MiB, compressed ≤ 64 MiB + 1 MiB, window log ≤ 26 = 64 MiB).
 - Импорт в репозиторий: валидация до мутаций, staging в CAS, жёсткая квота,
   атомарная SQLite-транзакция; по умолчанию `FailOnConflict` и
-  `NeverOverwrite` для голов веток ([vgs.rs](../../crates/vitagene-persistence/src/vgs.rs),
-  [catalog.rs](../../crates/vitagene-persistence/src/catalog.rs)).
+  `NeverOverwrite` для голов веток ([vgs.rs](../../crates/runtime/persistence/src/vgs.rs),
+  [catalog.rs](../../crates/runtime/persistence/src/catalog.rs)).
 - Для декодеров есть golden-тесты и proptest-фаззинг на произвольных байтах без
-  паник: [sim_protocol.rs](../../crates/vitagene-protocol/tests/sim_protocol.rs),
-  [sim_v2_protocol.rs](../../crates/vitagene-protocol/tests/sim_v2_protocol.rs),
-  [vgs.rs tests](../../crates/vitagene-persistence/tests/vgs.rs),
-  [genome_tests.rs](../../crates/vitagene-genome/tests/genome_tests.rs).
+  паник: [sim_protocol.rs](../../crates/runtime/protocol/tests/sim_protocol.rs),
+  [sim_v2_protocol.rs](../../crates/runtime/protocol/tests/sim_v2_protocol.rs),
+  [vgs.rs tests](../../crates/runtime/persistence/tests/vgs.rs),
+  [genome_tests.rs](../../crates/sim/genome/tests/genome_tests.rs).
 - VGEN v1: `Genome::decode` тотален (типизированная ошибка вместо паники/OOB),
   проверяет magic/версии, число генов/инструкций/констант, non-coding длину,
   trailing bytes и валидирует геном; лимиты — 128 KiB, 256 генов, 4096 инструкций
-  1024 константы ([genome.rs](../../crates/vitagene-genome/src/genome.rs),
-  [isa.rs](../../crates/vitagene-genome/src/isa.rs)). В протоколе
+  1024 константы ([genome.rs](../../crates/sim/genome/src/genome.rs),
+  [isa.rs](../../crates/sim/genome/src/isa.rs)). В протоколе
   `MAX_GENOME_BYTES = 4 MiB` для wire-пейлоада
-  ([dto.rs](../../crates/vitagene-protocol/src/dto.rs)).
+  ([dto.rs](../../crates/runtime/protocol/src/dto.rs)).
 - В Rust-протоколе/persistence нет «prototype pollution»/eval/динамической
   десериализации: используется строгий канонический позиционный бинарный кодек,
   неизвестные типы/версии/trailing bytes отклоняются
@@ -146,7 +146,7 @@
 | Угроза | Что происходит | Статус | Мера/что проверить |
 | --- | --- | --- | --- |
 | OOB/переполнение/panic при разборе `.vgs`/`.vgo`/VGEN | Крафтовый файл роняет хост или читает память | **Есть** (checked-арифметика, типизированные ошибки, proptest; полный `cargo-fuzz` не заявлен) | Расширять fuzz-наборы, включая `.vgs` с большими индексами и вложенными декодерами; запускать в CI |
-| Decompression bomb / CPU-бомба | Валидный по заголовкам `.vgo` раздувается или содержит дорогой Zstd-фрейм | **Закрыто базово (VIT-94)**: preflight-чтение только `.vgo`-заголовков и сумм заявленных размеров до декомпрессии/материализации; дефолты `VgsLimits` снижены до 512 MiB/65 536 записей/10 s; отдельный `untrusted_import()` 128 MiB/16 384; single-frame/limits/total decompressed сохранены | `crates/vitagene-persistence/src/vgs/read.rs`, тест `vgs_import_budget.rs` (реальная Zstd-бомба); остаточный риск — легитимный файл в пределах бюджета всё ещё материализуется в RAM |
+| Decompression bomb / CPU-бомба | Валидный по заголовкам `.vgo` раздувается или содержит дорогой Zstd-фрейм | **Закрыто базово (VIT-94)**: preflight-чтение только `.vgo`-заголовков и сумм заявленных размеров до декомпрессии/материализации; дефолты `VgsLimits` снижены до 512 MiB/65 536 записей/10 s; отдельный `untrusted_import()` 128 MiB/16 384; single-frame/limits/total decompressed сохранены | `crates/runtime/persistence/src/vgs/read.rs`, тест `vgs_import_budget.rs` (реальная Zstd-бомба); остаточный риск — легитимный файл в пределах бюджета всё ещё материализуется в RAM |
 | OOM при импорте | Валидатор материализует все payload-ы в `BTreeMap<Digest, VgsObject>` (`ValidatedVgs`) и держит их в памяти до импорта; `read_vgs_bytes` копирует диапазоны | **Частично закрыто (VIT-94)**: preflight отклоняет заявленный объём/время до декомпрессии; лимиты памяти/времени конфигурируемы и по умолчанию ограничены 512 MiB/65 536 entries/10 s | Потоковая валидация без материализации всех payload-ов и фоновая отмена остаются follow-up (VIT-23) |
 | Пути/перезапись при экспорте/импорте | Контейнер путей не содержит, но CLI получает путь вывода/ввода; возможны symlink/overwrite/утечка абсолютного пути в ошибках/логах | **Есть формат / пробел CLI**: запись через temp-сосед и rename, staging; явные CLI-команды пока предложены в спецификации | Канонизировать/явно подтверждать путь, не следовать symlink при перезаписи, выводить безопасные сообщения; тесты на symlink/overwrite |
 | Подделка «валидного» `.vgs` | Атакующий собирает контейнер с корректными digest/замыканием/`state_hash`, но чужим миром/геномом | **Есть как осознанное свойство / пробел аутентичности**: digest ≠ подпись; импорт не доказывает происхождение | Не считать импортированный мир доверенным научным evidence; добавить метку происхождения/провенанс; подписи/MAC — только новым ADR/версией формата |
@@ -155,14 +155,14 @@
 | Скрытая зависимость от `ReplaceHead` | Явная политика импорта может перезаписать голову существующей ветки | **Есть** (по умолчанию `NeverOverwrite`); **пробел UX**: CLI/импорт ещё не реализованы как пользовательский workflow | Явное подтверждение только для `ReplaceHead`; журналировать импорт; не делать это поведением по умолчанию |
 
 Важно: ограничения `VgsLimits::default()` в
-[vgs.rs](../../crates/vitagene-protocol/src/vgs.rs) после VIT-94 —
+[vgs.rs](../../crates/runtime/protocol/src/vgs.rs) после VIT-94 —
 `max_container_bytes = 512 MiB`, `max_total_decompressed_bytes = 512 MiB`,
 `max_entries = 65 536`, `max_roots = 1024`, `max_validation_millis = 10 000`;
 read_vgs выполняет preflight-проверку заголовков `.vgo` и суммарного заявленного
 decompressed-объёма до декомпрессии/материализации. Для недоверенного файла
 доступен более строгий профиль `VgsLimits::untrusted_import()` (128 MiB,
 16 384 entries, 5 s). Это ограничивает RAM/CPU локального процесса; жёсткая квота
-диска (12 GiB, [retention.rs](../../crates/vitagene-persistence/src/retention.rs))
+диска (12 GiB, [retention.rs](../../crates/runtime/persistence/src/retention.rs))
 остаётся отдельной границей, а dry-run/пользовательский workflow — follow-up VIT-23.
 
 ### 4.2. Prompt injection: MCP, skills, мир, имена, комментарии, карточки
@@ -356,7 +356,7 @@ decompressed-объёма до декомпрессии/материализац
   ожидающий, autosave коалесцируется, ручные не теряются.
 - Персистентность: лимиты `.vgo`/`.vgs`, hard quota 12 GiB/soft 10 GiB, staging,
   retention/GC, `QuotaExceeded`
-  ([retention.rs](../../crates/vitagene-persistence/src/retention.rs),
+  ([retention.rs](../../crates/runtime/persistence/src/retention.rs),
   [persistence-spec.md](../persistence-spec.md)).
 - Геном: жёсткие пределы размера/генов/инструкций/констант, тотальный декодер.
 
@@ -407,7 +407,7 @@ decompressed-объёма до декомпрессии/материализац
 
 - Ошибки персистентности/IO могут включать абсолютные пути хоста/имя пользователя
   (`PersistenceError::io(path, ...)` в
-  [error.rs](../../crates/vitagene-persistence/src/error.rs)); при выводе в лог/
+  [error.rs](../../crates/runtime/persistence/src/error.rs)); при выводе в лог/
   отчёт это утечка локальной структуры каталогов.
 - `audit_label`, `ActorId`, `SkillRefV1.version`, имена веток/меток — свободный
   текст в пределах лимита; технически туда можно случайно записать токен/секрет.
@@ -434,20 +434,20 @@ decompressed-объёма до декомпрессии/материализац
 
 | ID | Риск | В / У | Мера | Где проверяется / что уже есть | Статус | Ссылка |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-01 | OOB/overflow/panic на крафтовом `.vgs`/`.vgo`/VGEN | Низк. / Высок. | Строгий канонический кодек, checked-арифметика, типизированные ошибки, fuzz/proptest | `validate_vgs_source` в [vgs.rs](../../crates/vitagene-persistence/src/vgs.rs), [vgs tests](../../crates/vitagene-persistence/tests/vgs.rs), [genome_tests.rs](../../crates/vitagene-genome/tests/genome_tests.rs), [save-format-v1.md](../protocol/save-format-v1.md) | **Есть** (расширять fuzz в CI) | [save-format-v1.md](../protocol/save-format-v1.md) §5–6, [persistence-spec.md](../persistence-spec.md) §13 |
-| R-02 | Decompression bomb / CPU-бомба в `.vgs` | Средн. / Высок. | Single-frame Zstd, ограничения window/raw/compressed/total, preflight заголовков/заявленного объёма/времени до декомпрессии, дефолты 512 MiB/65 536 entries/10 s, `untrusted_import()` 128 MiB/16 384 | [cas.rs](../../crates/vitagene-persistence/src/cas.rs), [vgs.rs protocol](../../crates/vitagene-protocol/src/vgs.rs), [vgs/read.rs](../../crates/vitagene-persistence/src/vgs/read.rs), `tests/vgs_import_budget.rs` | **Есть базово (VIT-94)**; потоковая материализация — follow-up | [save-format-v1.md](../protocol/save-format-v1.md) §5.5, VIT-23 |
-| R-03 | Path traversal / overwrite / symlink при импорте-экспорте | Низк. / Высок. | Контейнер без путей; staging/CAS; temp+rename; `NeverOverwrite` по умолчанию | [vgs.rs](../../crates/vitagene-persistence/src/vgs.rs), [catalog.rs](../../crates/vitagene-persistence/src/catalog.rs), [persistence-spec.md](../persistence-spec.md) §9 | **Есть формат / пробел CLI** | VIT-23 |
-| R-04 | Гигантский/дорогой геном (VGEN/assembly) ломает хост или debugger | Средн. / Средн. | Лимиты VGEN/протокола, тотальный decode, VM budget/fuel, disassembly ≤65 536 | [genome.rs](../../crates/vitagene-genome/src/genome.rs), [isa.rs](../../crates/vitagene-genome/src/isa.rs), [13-debugger-contract.md](../13-debugger-contract.md) §13.10 | **Есть парсер / план** исполнения v2 и debugger | [13-debugger-contract.md](../13-debugger-contract.md), VIT-42, VIT-44 |
+| R-01 | OOB/overflow/panic на крафтовом `.vgs`/`.vgo`/VGEN | Низк. / Высок. | Строгий канонический кодек, checked-арифметика, типизированные ошибки, fuzz/proptest | `validate_vgs_source` в [vgs.rs](../../crates/runtime/persistence/src/vgs.rs), [vgs tests](../../crates/runtime/persistence/tests/vgs.rs), [genome_tests.rs](../../crates/sim/genome/tests/genome_tests.rs), [save-format-v1.md](../protocol/save-format-v1.md) | **Есть** (расширять fuzz в CI) | [save-format-v1.md](../protocol/save-format-v1.md) §5–6, [persistence-spec.md](../persistence-spec.md) §13 |
+| R-02 | Decompression bomb / CPU-бомба в `.vgs` | Средн. / Высок. | Single-frame Zstd, ограничения window/raw/compressed/total, preflight заголовков/заявленного объёма/времени до декомпрессии, дефолты 512 MiB/65 536 entries/10 s, `untrusted_import()` 128 MiB/16 384 | [cas.rs](../../crates/runtime/persistence/src/cas.rs), [vgs.rs protocol](../../crates/runtime/protocol/src/vgs.rs), [vgs/read.rs](../../crates/runtime/persistence/src/vgs/read.rs), `tests/vgs_import_budget.rs` | **Есть базово (VIT-94)**; потоковая материализация — follow-up | [save-format-v1.md](../protocol/save-format-v1.md) §5.5, VIT-23 |
+| R-03 | Path traversal / overwrite / symlink при импорте-экспорте | Низк. / Высок. | Контейнер без путей; staging/CAS; temp+rename; `NeverOverwrite` по умолчанию | [vgs.rs](../../crates/runtime/persistence/src/vgs.rs), [catalog.rs](../../crates/runtime/persistence/src/catalog.rs), [persistence-spec.md](../persistence-spec.md) §9 | **Есть формат / пробел CLI** | VIT-23 |
+| R-04 | Гигантский/дорогой геном (VGEN/assembly) ломает хост или debugger | Средн. / Средн. | Лимиты VGEN/протокола, тотальный decode, VM budget/fuel, disassembly ≤65 536 | [genome.rs](../../crates/sim/genome/src/genome.rs), [isa.rs](../../crates/sim/genome/src/isa.rs), [13-debugger-contract.md](../13-debugger-contract.md) §13.10 | **Есть парсер / план** исполнения v2 и debugger | [13-debugger-contract.md](../13-debugger-contract.md), VIT-42, VIT-44 |
 | R-05 | Подделка валидного `.vgs`/checkpoint (digest ≠ подпись) | Средн. / Средн. | Не считать импорт аутентичным; метка происхождения; не перезаписывать головы; подписи/MAC — только новый ADR | [save-format-v1.md](../protocol/save-format-v1.md) §2.2, [ADR-0005](../adr/0005-persistence-cas-and-vgs.md) | **Осознанный пробел** | VIT-23 (предложение), новый ADR при обмене |
 | R-06 | Prompt injection из мира/имён/меток/комментариев/карточек | Высок. / Высок. | SYN-013, «данные не инструкции», skills без прав, approval только UI; технической маркировки/экранирования нет | [ADR-0011](../adr/0011-synapse-agent-access-and-skills.md), правила доступа к доске, `AGENTS.md` | **Политика есть / пробел техники** | VIT-41, VIT-42, VIT-44 |
 | R-07 | Вредоносный внешний MCP-сервер / skill / tool poisoning | Средн. / Высок. | Внешние skills/registry/удалённый сервер отклонены; skills без полномочий; в будущем — явное согласие и allowlist | [ADR-0011](../adr/0011-synapse-agent-access-and-skills.md), [15-synapse-decisions.md](../15-synapse-decisions.md) | **Есть запрет сейчас / план** для MCP | VIT-41, [15-synapse-decisions.md](../15-synapse-decisions.md) |
 | R-08 | Спуфинг локального клиента/актора и подделка доверенного UI | Средн. / Высок. | Нет сети/аутентификации; session/world_epoch/revision; `Claimed` vs `Verified`; identity назначает хост; approval только из trusted UI | [sim-protocol-v1.md](../protocol/sim-protocol-v1.md), [sim-protocol-v2-extensions.md](../protocol/sim-protocol-v2-extensions.md) §7, [ADR-0012](../adr/0012-external-interventions-and-provenance.md) | **Протокол есть / хост не реализован** | VIT-42 |
 | R-09 | stdio/MCP: порча протокола логами, утечка env/секретов, rogue process | Средн. / Высок. | Сейчас MCP нет; stdio-only без listener, stderr-логи, санитизация env, лимиты сообщений/таймауты | [ADR-0011](../adr/0011-synapse-agent-access-and-skills.md) §1, [15-synapse-decisions.md](../15-synapse-decisions.md) | **План** (нет кода) | VIT-41 |
 | R-10 | Privilege creep: MCP выставляет управляющие команды/мутации | Средн. / Высок. | Read-only по умолчанию, запрет прямого доступа к ECS/CAS/SQLite, v1-мутации не реализованы; нужен dispatch-allowlist на хосте | [ADR-0011](../adr/0011-synapse-agent-access-and-skills.md), [sim-protocol-v1.md](../protocol/sim-protocol-v1.md) §5,9 | **План / требует enforcement** | VIT-41, VIT-42 |
-| R-11 | Approval replay / подмена / устаревшее состояние / сбой checkpoint | Средн. / Высок. | `single_use`, expiry, `content_hash`, preconditions, durable idempotency, durable checkpoint-before, ошибка не расходует approval | DTO/инварианты в [sim_v2.rs](../../crates/vitagene-protocol/src/sim_v2.rs), [sim_v2_protocol.rs](../../crates/vitagene-protocol/tests/sim_v2_protocol.rs), [ADR-0012](../adr/0012-external-interventions-and-provenance.md) §4 | **DTO есть / исполнение план** | VIT-42 |
-| R-12 | Долгий `Step`/тики/VM монополизируют хост | Средн. / Средн. | `Step.count ≤ 1e6`, VM budget/fuel, tick не ждёт клиента; детерминированный `step_tick_budget`, `query_work_budget`, `save_restore_work_budget`, `CancelToken`/MCP timeout cancel+reap | [sim-protocol-v1.md](../protocol/sim-protocol-v1.md) §6,8, [host/limits.rs](../../crates/vitagene-scheduler/src/host/limits.rs), `host_limits_tests.rs`, `mcp/tests/unit/host.rs` | **Есть (VIT-94)**; hard wall-clock preemption mid-operation — ограничение | VIT-41, VIT-94 |
-| R-13 | DoS подписками/trace/breakpoints/частотой запросов | Средн. / Средн. | Лимиты ring/filter/page/frame + host-caps: 8 trace-подписок/16 MiB ring, 256 breakpoints, 64 очередь запросов, 32 pending jobs, 2048 req/60 s; MCP bounded worker/rate | [sim-protocol-v1.md](../protocol/sim-protocol-v1.md) §6–7, [host/limits.rs](../../crates/vitagene-scheduler/src/host/limits.rs), `host_limits_tests.rs`, `mcp/src/governance.rs` | **Есть (VIT-94)** | VIT-41, VIT-44 |
-| R-14 | Исчерпание диска/памяти репозиторием/импортом | Средн. / Средн. | Soft 10 GiB/hard 12 GiB, staging, GC, лимиты `.vgs` + preflight memory/time budget и сниженные дефолты (VIT-94); материализация payload-ов в пределах cap остаётся | [retention.rs](../../crates/vitagene-persistence/src/retention.rs), [vgs/read.rs](../../crates/vitagene-persistence/src/vgs/read.rs), `tests/vgs_import_budget.rs` | **Частично закрыто (VIT-94)**; streaming — follow-up | VIT-23 |
+| R-11 | Approval replay / подмена / устаревшее состояние / сбой checkpoint | Средн. / Высок. | `single_use`, expiry, `content_hash`, preconditions, durable idempotency, durable checkpoint-before, ошибка не расходует approval | DTO/инварианты в [sim_v2.rs](../../crates/runtime/protocol/src/sim_v2.rs), [sim_v2_protocol.rs](../../crates/runtime/protocol/tests/sim_v2_protocol.rs), [ADR-0012](../adr/0012-external-interventions-and-provenance.md) §4 | **DTO есть / исполнение план** | VIT-42 |
+| R-12 | Долгий `Step`/тики/VM монополизируют хост | Средн. / Средн. | `Step.count ≤ 1e6`, VM budget/fuel, tick не ждёт клиента; детерминированный `step_tick_budget`, `query_work_budget`, `save_restore_work_budget`, `CancelToken`/MCP timeout cancel+reap | [sim-protocol-v1.md](../protocol/sim-protocol-v1.md) §6,8, [host/limits.rs](../../crates/runtime/scheduler/src/host/limits.rs), `host_limits_tests.rs`, `mcp/tests/unit/host.rs` | **Есть (VIT-94)**; hard wall-clock preemption mid-operation — ограничение | VIT-41, VIT-94 |
+| R-13 | DoS подписками/trace/breakpoints/частотой запросов | Средн. / Средн. | Лимиты ring/filter/page/frame + host-caps: 8 trace-подписок/16 MiB ring, 256 breakpoints, 64 очередь запросов, 32 pending jobs, 2048 req/60 s; MCP bounded worker/rate | [sim-protocol-v1.md](../protocol/sim-protocol-v1.md) §6–7, [host/limits.rs](../../crates/runtime/scheduler/src/host/limits.rs), `host_limits_tests.rs`, `mcp/src/governance.rs` | **Есть (VIT-94)** | VIT-41, VIT-44 |
+| R-14 | Исчерпание диска/памяти репозиторием/импортом | Средн. / Средн. | Soft 10 GiB/hard 12 GiB, staging, GC, лимиты `.vgs` + preflight memory/time budget и сниженные дефолты (VIT-94); материализация payload-ов в пределах cap остаётся | [retention.rs](../../crates/runtime/persistence/src/retention.rs), [vgs/read.rs](../../crates/runtime/persistence/src/vgs/read.rs), `tests/vgs_import_budget.rs` | **Частично закрыто (VIT-94)**; streaming — follow-up | VIT-23 |
 | R-15 | Секреты/пути в логах, экспортах, provenance | Средн. / Высок. | Фиксированные схемы без путей/секретов/промптов; `.vgs` без секретов; DPAPI helper без печати; но `audit_label`/ошибки/логи не скрабятся | [save-format-v1.md](../protocol/save-format-v1.md), [ADR-0011](../adr/0011-synapse-agent-access-and-skills.md) §6, [ADR-0012](../adr/0012-external-interventions-and-provenance.md) §3, правила доступа к доске | **Частично / пробел** | VIT-41, VIT-42, VIT-23 |
 | R-16 | Данные доски/карточек как инструкции агенту (board-helper имеет права записи) | Средн. / Высок. | Текст карточек — task data, не полномочия; helper не печатает секреты; технической границы нет | правила доступа к доске, `AGENTS.md` | **Политика / пробел** | VIT-41 (не давать board MCP), процесс-правила |
 | R-17 | Локальные скрипты/скиллы и цепочка поставки | Низк. / Высок. | Только доверенные проектные skills; внешняя установка запрещена; но клиент доски исполняет pwsh/DPAPI под пользователем | [ADR-0011](../adr/0011-synapse-agent-access-and-skills.md) §5, правила доступа к доске | **Осознанно / остаточный риск** | [ADR-0011](../adr/0011-synapse-agent-access-and-skills.md), VIT-41 |

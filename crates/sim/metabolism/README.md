@@ -32,5 +32,5 @@
 - Без захардкоженных «видов» и «рационов»: всё определяется генами, ресурсами и средой.
 - Не владеет полями (это `vitagene-chemistry`) и не исполняет VM.
 
-Спецификация: [docs/03-world-chemistry-metabolism.md](../../docs/03-world-chemistry-metabolism.md),
-[ADR-0009](../../docs/adr/0009-economy-v1.md).
+Спецификация: [docs/03-world-chemistry-metabolism.md](../../../docs/03-world-chemistry-metabolism.md),
+[ADR-0009](../../../docs/adr/0009-economy-v1.md).

@@ -1,4 +1,4 @@
-# genomes/reference
+# assets/genomes/reference
 
 Эталонные геномы для тестов, примеров из документации и воспроизводимых
 экспериментов.
@@ -10,9 +10,9 @@
 Кассета не исполняется GeneVM, не меняет поведение программы и не входит в
 `state_hash` (но входит в digest генома); `phenotype_digest` — производный
 визуальный отпечаток (`VPHN1` + palette_version + поля). Layout и модель —
-в [docs/04-cell-and-genevm.md](../../docs/04-cell-and-genevm.md) §4.11 и
-[docs/research/genome-visual-phenotype.md](../../docs/research/genome-visual-phenotype.md),
-синтаксис `NONCODING PHN1` — в [docs/isa-v1.md](../../docs/isa-v1.md) §7.
+в [docs/04-cell-and-genevm.md](../../../docs/04-cell-and-genevm.md) §4.11 и
+[docs/research/genome-visual-phenotype.md](../../../docs/research/genome-visual-phenotype.md),
+синтаксис `NONCODING PHN1` — в [docs/isa-v1.md](../../../docs/isa-v1.md) §7.
 
 | Геном | Черты (демо) | `NONCODING PHN1 ...` | `phenotype_digest` |
 | --- | --- | --- | --- |
@@ -95,13 +95,13 @@ VGEN format 1, **7 инструкций**, 3 гена, кассета `PHN1` —
   Сумма равна 291,25u. При полном свете, достаточном N и свободном месте
   для топлива фотосинтез даёт до 960u/с. Если клетке негде делиться
   и внутренние запасы заполнены, синтез топлива останавливается.
-- В мире по умолчанию (`scenarios/genesis_phototroph.json`: свет 1.0,
+- В мире по умолчанию (`assets/scenarios/genesis_phototroph.json`: свет 1.0,
   нутриенты 24q на поле-ячейку, 32×32, 8 клеток, шаг 4 wu) каждая стартовая
   клетка делится **на тике 104**. При нулевой кассете PHN1 первое
   деление происходит на тике 100. В штатном мире к тику 120 есть 8 рождений,
   16 живых клеток, `matter_residual_raw = 0`, `energy_residual_raw = 0`,
   `genomes = 1`, `lineage_nodes = 1` (мутации по умолчанию выключены).
-- В темноте без нутриентов (`scenarios/dark_starvation.json`) фотосинтез
+- В темноте без нутриентов (`assets/scenarios/dark_starvation.json`) фотосинтез
   отклоняется по аккумулятору света; клетки расходуют стартовые 512u на
   поддержку и VM, погибают от `MaintenanceUnpaid` (все 8 смертей до тика 140),
   возвращая `B/M/F/D` в локальный детрит, а остаток энергии — в тепло; аудит
@@ -262,7 +262,7 @@ G22 днём растёт на свету и попутно подбирает �
 четыре [Сборщика G22](g22_skimmer.asm) и два [Щипача G25](g25_grazer.asm).
 Ковёр отращивает ткань после укуса, Ветвь вкладывает запас в связи,
 Щипач переносит топливо при контакте. Сборщику для переработки остатков
-здесь нужен местный кислород. [Карта первых суток](../../docs/research/breathing-lagoon-genomes.md)
+здесь нужен местный кислород. [Карта первых суток](../../../docs/research/breathing-lagoon-genomes.md)
 показывает, где найти каждое действие, сколько оно стоит и что меняет
 отключение связей.
 
@@ -276,7 +276,7 @@ G22 днём растёт на свету и попутно подбирает �
 солнцеедов, хранилище, охотников и сборщиков. Каждые три такта GeneVM клетка
 пересчитывает родню и выбирает следующего получателя среди связанных соседей.
 Топливо идёт к краю, а часть останков и питательных веществ возвращается
-внутрь. [Условия переключения](../../docs/05-multicellularity-and-intelligence.md#53-дифференцировка-клеток)
+внутрь. [Условия переключения](../../../docs/05-multicellularity-and-intelligence.md#53-дифференцировка-клеток)
 можно менять в лаборатории геномов. Одиночная G26 тоже способна делиться.
 
 ## Живая корона
@@ -335,14 +335,14 @@ G22 днём растёт на свету и попутно подбирает �
 родни запасают топливо, на краю охотятся или собирают детрит. Охота
 вынесена в отдельный такт после импульса. С возраста 900 тиков клетка
 начинает готовить замену ещё до того, как износ сделает деление слишком дорогим.
-См. [правила 11](../../docs/adr/0053-circulation.md) и
+См. [правила 11](../../../docs/adr/0053-circulation.md) и
 [демонстрацию](../../scenarios/README.md#pulse_coronajson).
 
 ## Проверка
 
 ```sh
 cargo run -q -p vitagene-headless -- --seed 42 --ticks 100 --cells 8
-cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.json
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/genesis_phototroph.json
 cargo test -p vitagene-scheduler
 ```
 

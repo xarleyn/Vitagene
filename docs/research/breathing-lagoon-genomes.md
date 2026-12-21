@@ -26,7 +26,7 @@ VIT-218 и VIT-220 · 20 декабря 2026 года
 контроль связей и состав потомства.
 
 ```powershell
-cargo run --release -p vitagene-headless -- --scenario scenarios/breathing_lagoon.json --seed 42 --ticks 300 --summary-every 60 --gas-region 61,37
+cargo run --release -p vitagene-headless -- --scenario assets/scenarios/breathing_lagoon.json --seed 42 --ticks 300 --summary-every 60 --gas-region 61,37
 cargo test --release -p vitagene-headless --test breathing_lagoon -- --nocapture
 ```
 
@@ -70,7 +70,7 @@ cargo test --release -p vitagene-headless --test breathing_lagoon -- --nocapture
 
 ## Старт и местные правила
 
-[Сценарий](../../scenarios/breathing_lagoon.json) выбирает
+[Сценарий](../../assets/scenarios/breathing_lagoon.json) выбирает
 [правила 4](../adr/0034-breathing-lagoon.md) явно. По умолчанию остаются
 правила 2. Мир размером 64 × 64 вмещает до 320 клеток. Сутки длятся
 300 тактов. Первые 240 тактов на всей карте светло, следующие 60 тактов
@@ -91,10 +91,10 @@ CO₂. Кислорода в заливе с центром (53, 46) и ради
 
 | Программа | Номера на первой отмели | Всего на старте |
 | --- | --- | ---: |
-| [G23 Ковёр](../../genomes/reference/g23_meadow.asm) | 1, 3, 5, 6, 8 | 20 |
-| [G24 Ветвь](../../genomes/reference/g24_bough.asm) | 10, 11, 13, 14, 15 | 20 |
-| [G25 Щипач](../../genomes/reference/g25_grazer.asm) | 2, 12 | 8 |
-| [G22 Сборщик](../../genomes/reference/g22_skimmer.asm) | 4, 7, 9, 16 | 16 |
+| [G23 Ковёр](../../assets/genomes/reference/g23_meadow.asm) | 1, 3, 5, 6, 8 | 20 |
+| [G24 Ветвь](../../assets/genomes/reference/g24_bough.asm) | 10, 11, 13, 14, 15 | 20 |
+| [G25 Щипач](../../assets/genomes/reference/g25_grazer.asm) | 2, 12 | 8 |
+| [G22 Сборщик](../../assets/genomes/reference/g22_skimmer.asm) | 4, 7, 9, 16 | 16 |
 
 В исходном опыте включены мутации с настройкой `mutation_rate_ppm = 20000`.
 Для контрольной пары в копии сценария рядом с исходным файлом задайте

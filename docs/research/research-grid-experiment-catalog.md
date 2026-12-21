@@ -93,7 +93,7 @@
 ### 3.1. Метрики (docs/07 + VIT-46)
 
 Из [07-evolution-analytics.md](../07-evolution-analytics.md) и
-[vitagene-analytics/README.md](../../crates/vitagene-analytics/README.md) используются:
+[vitagene-analytics/README.md](../../crates/runtime/analytics/README.md) используются:
 
 | Метрика | Определение | Примечание |
 | --- | --- | --- |
@@ -180,13 +180,13 @@ Q16.16/`u`/`q`, как определено в docs/07 и ADR-0009; `Unavailable
   идентичных текущих сенсорах и разных историях. Это проверка памяти, а не сенсорного
   рефлекса.
 - **Среда и поля (существующие/предлагаемые).** Эволюционная среда — существующий
-  `scenarios/s3_periodic_stress.json` (или его предрегистрированный вариант для
+  `assets/scenarios/s3_periodic_stress.json` (или его предрегистрированный вариант для
   memory-стимула) с реальными полями: `seed`, `seeds_planned`, `ticks` (36000),
   `initial_cells` (256), `max_cells` (4096), `world_width_cells`/`world_height_cells`
   (512), `cell_size_q16`, `chunk_size`, `founder_spacing_q16`, `light_cycle
   {period_ticks, on_ticks, on_level_q16, off_level_q16}`, `nutrients_q16`, `toxins_q16`,
   `temperature_q16`, `initial_fuel_raw`, `initial_detritus_raw`, `mutation_enabled`,
-  `mutation_rate_ppm`, `summary_every` (см. [scenarios/README.md](../../scenarios/README.md)).
+  `mutation_rate_ppm`, `summary_every` (см. [assets/scenarios/README.md](../../assets/scenarios/README.md)).
   Для memory-специфичного воздействия предлагается **новый** сценарий `s_memory_cue.json`
   (в репозитории отсутствует) с теми же допустимыми полями v1; его JSON и хеш
   фиксируются до запуска. Проба после checkpoint — **предлагаемая** read-only команда
@@ -248,8 +248,8 @@ Q16.16/`u`/`q`, как определено в docs/07 и ADR-0009; `Unavailable
   контроль случайного блуждания с той же скоростью. Направление проверяется по
   градиенту поля, а не по внешней подсказке.
 - **Среда и поля (существующие/предлагаемые).** База — существующие
-  [s1_light_gradient.json](../../scenarios/s1_light_gradient.json) и
-  [s1_light_gradient_g1.json](../../scenarios/s1_light_gradient_g1.json):
+  [s1_light_gradient.json](../../assets/scenarios/s1_light_gradient.json) и
+  [s1_light_gradient_g1.json](../../assets/scenarios/s1_light_gradient_g1.json):
   `seed`/`seeds_planned` `1000..1031`, `ticks: 36000`, `initial_cells: 256`,
   `max_cells: 4096`, `world_width_cells: 512`, `world_height_cells: 512`,
   `cell_size_q16: 65536`, `chunk_size: 16`, `founder_spacing_q16: 262144`,
@@ -325,8 +325,8 @@ Q16.16/`u`/`q`, как определено в docs/07 и ADR-0009; `Unavailable
   ресурс, чем equal-density контроли без связей/сигналов/транспорта и равномерный
   контроль с той же общей массой нутриентов.
 - **Среда и поля (существующие/предлагаемые).** База — существующие
-  [s2_patchy_nutrients.json](../../scenarios/s2_patchy_nutrients.json) и
-  [s2_uniform_control.json](../../scenarios/s2_uniform_control.json):
+  [s2_patchy_nutrients.json](../../assets/scenarios/s2_patchy_nutrients.json) и
+  [s2_uniform_control.json](../../assets/scenarios/s2_uniform_control.json):
   `seed`/`seeds_planned` `2000..2031`, `ticks: 36000`, `initial_cells: 256`,
   `max_cells: 4096`, `world_width_cells: 512`, `world_height_cells: 512`,
   `cell_size_q16: 65536`, `chunk_size: 16`, `founder_spacing_q16: 262144`,
@@ -401,8 +401,8 @@ Q16.16/`u`/`q`, как определено в docs/07 и ADR-0009; `Unavailable
   «разделение труда» здесь — описательные метки для наблюдаемых признаков, а не
   классы клеток или скрипты поведения.
 - **Среда и поля (существующие/предлагаемые).** База — существующие
-  [s2_patchy_nutrients.json](../../scenarios/s2_patchy_nutrients.json) и
-  [s2_uniform_control.json](../../scenarios/s2_uniform_control.json) с полями
+  [s2_patchy_nutrients.json](../../assets/scenarios/s2_patchy_nutrients.json) и
+  [s2_uniform_control.json](../../assets/scenarios/s2_uniform_control.json) с полями
   `seed`/`seeds_planned`, `ticks`, `initial_cells`, `max_cells`, `world_width_cells`,
   `world_height_cells`, `cell_size_q16`, `chunk_size`, `founder_spacing_q16`,
   `light_q16`, `nutrients_q16`, `nutrient_patches {seed, count, radius, inside_q16,
@@ -480,7 +480,7 @@ Q16.16/`u`/`q`, как определено в docs/07 и ADR-0009; `Unavailable
   контролю с мутациями при предрегистрированном trade-off правиле. Эволюция здесь —
   естественный отбор мутаций в GeneVM, без внешних интервенций.
 - **Среда и поля (существующие/предлагаемые).** Воздействие — существующий
-  [s3_periodic_stress.json](../../scenarios/s3_periodic_stress.json):
+  [s3_periodic_stress.json](../../assets/scenarios/s3_periodic_stress.json):
   `seed`/`seeds_planned` `3000..3031`, `ticks: 36000`, `initial_cells: 256`,
   `max_cells: 4096`, `world_width_cells: 512`, `world_height_cells: 512`,
   `cell_size_q16: 65536`, `chunk_size: 16`, `founder_spacing_q16: 262144`,
@@ -557,7 +557,7 @@ research-runs/<bundle_id>/
   pre_registration.json        # предлагаемый sidecar: замороженный протокол, версия, timestamp
   bundle.json                  # предлагаемый манифест bundle: схема, версия, список файлов
   hashes.blake3                # предлагаемый файл: <blake3>  <relative_path> (sorted)
-  scenarios/                   # точные копии входных JSON/asm (или ссылки+хеши)
+  assets/scenarios/                   # точные копии входных JSON/asm (или ссылки+хеши)
   seeds.json                   # все seed, роли screening/confirmatory, ITT-флаги
   runs/<seed>/<condition>/
     run_manifest.json          # VIT-43 Run Manifest v1 (--report-json, --no-timing)
@@ -584,7 +584,7 @@ research-runs/<bundle_id>/
    `bundle.json`/отсортированной таблицы хешей. Хеши конфигурации/genome также входят
    в Run Manifest (`source_blake3`, `canonical_blake3`); `state_hash` — отдельный
    детерминированный хеш состояния мира.
-3. **Воспроизводимость:** из `bundle.json` + `scenarios/` + `seeds.json` +
+3. **Воспроизводимость:** из `bundle.json` + `assets/scenarios/` + `seeds.json` +
    `pre_registration.json` можно повторно запустить каждый мир и сверить `state_hash`
    и Run Manifest; replay/checkpoint позволяют проверить выбранные точки и ветви.
 4. **Провенанс:** любые интервенции/аблации имеют отдельные записи в replay и sidecar

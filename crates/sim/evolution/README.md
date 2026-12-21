@@ -54,6 +54,6 @@ fidelity и crossover-hook.
 различия частот/спектра по локусу и fidelity, точная карта весов, стоимость
 точности, crossover-hook, наследование через поколения, typed-ошибки.
 
-Спецификация: [docs/04-cell-and-genevm.md](../../docs/04-cell-and-genevm.md),
-[docs/07-evolution-analytics.md](../../docs/07-evolution-analytics.md),
-[ADR-0018](../../docs/adr/0018-vgen-v2-mutator-locus.md).
+Спецификация: [docs/04-cell-and-genevm.md](../../../docs/04-cell-and-genevm.md),
+[docs/07-evolution-analytics.md](../../../docs/07-evolution-analytics.md),
+[ADR-0018](../../../docs/adr/0018-vgen-v2-mutator-locus.md).

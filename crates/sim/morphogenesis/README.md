@@ -32,4 +32,4 @@
 - Организм — вычисляемая компонента связности, а не управляющая сущность.
 - Категории специализаций (фотосинтетик, двигательная и т.п.) — аналитические, не классы.
 
-Спецификация: [docs/05-multicellularity-and-intelligence.md](../../docs/05-multicellularity-and-intelligence.md).
+Спецификация: [docs/05-multicellularity-and-intelligence.md](../../../docs/05-multicellularity-and-intelligence.md).

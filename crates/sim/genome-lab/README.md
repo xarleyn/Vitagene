@@ -11,9 +11,9 @@ assemble/validate/compare API и изолированная VM-only песочн
 Q16.16. Изменения черновика и шаги песочницы **не** являются интервенцией и не
 затрагивают живой мир, его `state_hash`, RNG или очереди.
 
-Нормативная основа: [`docs/13-debugger-contract.md`](../../docs/13-debugger-contract.md)
-(§13.10–13.13), [`docs/isa-v1.md`](../../docs/isa-v1.md),
-[`docs/04-cell-and-genevm.md`](../../docs/04-cell-and-genevm.md).
+Нормативная основа: [`docs/13-debugger-contract.md`](../../../docs/13-debugger-contract.md)
+(§13.10–13.13), [`docs/isa-v1.md`](../../../docs/isa-v1.md),
+[`docs/04-cell-and-genevm.md`](../../../docs/04-cell-and-genevm.md).
 
 ## Модули
 

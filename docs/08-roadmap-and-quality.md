@@ -164,7 +164,7 @@ Debugger и поля ещё впереди. Разбор `big_research.md`/`Nexu
   миров и геномов, браузер checkpoint-ов/веток, архив вымерших видов, полировка.
 - **Критерий готовности:** играбельная искусственная лаборатория жизни; все
   режимы работают на одном ядре без захардкоженных механик; сценарии и геномы
-  поставляются в `scenarios/` и `genomes/`.
+  поставляются в `assets/scenarios/` и `assets/genomes/`.
 
 **Бэклог UX/Debugger после этапа 3** (не расширяет критерии этапа 3; контракты —
 `docs/06` и `docs/13`): песочница (сначала VM-only), редактор генома с
@@ -174,7 +174,7 @@ apply/checkpoint/`SelectionOrigin`, Compare, Timeline/history, World Browser и
 [sim-protocol-v2-viewport.md](protocol/sim-protocol-v2-viewport.md) приняты;
 прототип bounded capture VIT-101, wire v2 — follow-up).
 Девять игровых режимов — по [01-vision.md](01-vision.md); полная настройка
-режимов — этап 9. После VIT-115 мастер desktop читает каталог `scenarios/` через
+режимов — этап 9. После VIT-115 мастер desktop читает каталог `assets/scenarios/` через
 общий `AssetResolver` и единый с CLI парсер/валидатор сценариев, запускает
 новый локальный `SimHost` из валидированного сценария + `WorldConfigDraft`
 (старт `Paused`, новый `world_epoch`, сброс selection/подписок/breakpoints,
@@ -204,7 +204,7 @@ apply/checkpoint/`SelectionOrigin`, Compare, Timeline/history, World Browser и
 | GeneVM | Property-тесты декодера/мутатора (любые байты → безопасное исполнение); лимит бюджета; зажатие адресов; отсутствие OOB/паник; `cargo-fuzz` |
 | Мутации | Инварианты длины/структуры; нейтральные/вредные/полезные различимы; стоимость и запись в линию |
 | Связи и организмы | Разрыв → корректный распад компонент; перенос ресурсов сохраняет баланс; нет O(N²) |
-| Персистентность | Roundtrip состояния; dedup (неизменённый повтор не создаёт объектов); повреждённый/отсутствующий объект → ошибка без изменения живого мира; crash injection; `.vgs` fuzz/границы; миграции |
+| Персистентность | Точное восстановление, дедупликация, отказ без изменения мира при повреждении объекта, имитация сбоев, фаззинг и граничные значения `.vgs`, миграции |
 | Replay | Save at N → continue M → restore N → run M → одинаковый финальный хеш; журнал внешних входов; несовместимые версии → явная ошибка |
 | UI | GPUI smoke-тесты (`test-support`), golden `ViewFrame`, бенчмарк вьюпорта, отсутствие блокировки UI |
 | Производительность | Criterion-бенчмарки (10k/100k/1M, churn, density), профилирование Tracy; регрессии не принимаются без объяснения |
@@ -222,7 +222,7 @@ cargo bench --workspace
 Stateful property/fuzz-контур VIT-100 (вне PR-гейта; nightly workflow —
 `.github/workflows/fuzz.yml`, Windows + Linux):
 
-- `crates/vitagene-scheduler/tests/proptest_invariants.rs` — модельный
+- `crates/runtime/scheduler/tests/proptest_invariants.rs` — модельный
   stateful-harness планировщика: валидные малые конфиги/сценарии (мир/chunk,
   основатели, свет/градиент/цикл, нутриенты, мутации, G0/G1/G2, seed, ticks),
   64 кейса на свойство; проверяет отсутствие паник, `live_cells <= max_cells`,
@@ -234,25 +234,25 @@ Stateful property/fuzz-контур VIT-100 (вне PR-гейта; nightly workf
   S2 (seed 2000) и S3 (seed 3000). Property-тесты с `proptest` также добавлены
   в `replay`, `analytics`, `lineage`, `cell`, `metabolism`, `physics`,
   `morphogenesis`.
-- `fuzz/` — отдельный crate вне workspace (`[workspace]`), cargo-fuzz targets:
+- `qa/fuzz/` — отдельный crate вне workspace (`[workspace]`), cargo-fuzz targets:
   `genevm_decode`, `genevm_mutate` (ограниченные fuel/instruction caps),
   `genome_assemble`, `vgen_decode`, `genome_mutate`, `protocol_v1`,
   `protocol_v2`, `protocol_v2_queries`, `snapshot_v2`, `persistence_vgo`,
   `persistence_vgs_read`, `persistence_cas_envelope`, `replay_decoders`.
-  Seed corpus лежит в `fuzz/corpus/`, проверенный crash corpus — в
-  `fuzz/crash_corpus/`; все декодеры возвращают типизированные ошибки без
+  Seed corpus лежит в `qa/fuzz/corpus/`, проверенный crash corpus — в
+  `qa/fuzz/crash_corpus/`; все декодеры возвращают типизированные ошибки без
   паник/OOM/hang.
 
 ```sh
-cargo check --manifest-path fuzz/Cargo.toml
-cargo test --manifest-path fuzz/Cargo.toml --no-default-features
-cargo fuzz run <target> fuzz/corpus/<target> -- -max_total_time=60 -max_len=4096
+cargo check --manifest-path qa/fuzz/Cargo.toml
+cargo test --manifest-path qa/fuzz/Cargo.toml --no-default-features
+cargo fuzz run --fuzz-dir qa/fuzz <target> qa/fuzz/corpus/<target> -- -max_total_time=60 -max_len=4096
 cargo +nightly miri test -p vitagene-core --lib
 ```
 
 ## 8.4. Производительность: правила измерения
 
-- Никаких обещаний «миллион клеток» без бенчмарка в `benchmarks/` с описанием
+- Никаких обещаний «миллион клеток» без бенчмарка в `qa/benchmarks/` с описанием
   железа, конфигурации, размера мира и профиля нагрузки.
 - Сравнение «до/после» обязательно для оптимизаций; фиксируйте p50/p95 времени
   кадра/тика/сохранения, память (RSS), размер данных.
@@ -277,7 +277,7 @@ cargo +nightly miri test -p vitagene-core --lib
 | Нестабильность GPUI 0.3 | Ломающие изменения API | Пин версии, изоляция в `apps/desktop`, smoke-тесты, обновление через ADR |
 | Разрастание объёма хранения | Checkpoint-ы растут неограниченно | Retention/quota, dedup CAS, GC, явный отказ при переполнении, никогда не удалять pins молча |
 | Потеря данных при сбое | Битый checkpoint/каталог | Атомарная публикация, WAL+sync, verify, crash-recovery тесты, lease/locks |
-| Чрезмерная сложность кода | 19 крейтов путаются в зависимостях | Слои L0–L5, запрет циклов, крейты наполняются по этапам, общие типы в core/protocol |
+| Чрезмерная сложность кода | Интерфейс попадает в зависимости симуляции | [Границы слоёв](adr/0028-workspace-domain-layout.md), запрет циклов и автоматическая проверка графа Cargo |
 | Неконтролируемый рост скоупа | Много идей одновременно | Критерии готовности этапов, anti-goals, ADR на изменения архитектуры |
 
 ## 8.6. Definition of Done

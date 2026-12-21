@@ -95,16 +95,16 @@
 эволюционный gate на 10k ещё не пройден. Это **запись ранее сделанного
 замера**, а не замер, выполненный в рамках этого исследования; повторно в
 VIT-51 бенчмарки не запускались. Любые оценки ускорения ниже — гипотезы,
-которые обязаны быть подтверждены Criterion-замером в `benchmarks/` (сейчас
+которые обязаны быть подтверждены Criterion-замером в `qa/benchmarks/` (сейчас
 там только README, Criterion-инфраструктуры ещё нет).
 
 ## 3. Анализ текущего состояния
 
 ### 3.1. Конвейер тика
 
-`Simulation::step` (`crates/vitagene-scheduler/src/sim.rs`, строки ~590–617)
+`Simulation::step` (`crates/runtime/scheduler/src/sim.rs`, строки ~590–617)
 увеличивает `tick` и вызывает фазы по расписанию `CadenceConfig`
-(`crates/vitagene-scheduler/src/config.rs`, `src/sim.rs`):
+(`crates/runtime/scheduler/src/config.rs`, `src/sim.rs`):
 
 | Фаза | Частота по умолчанию | Основной код | Характер доступа |
 | --- | --- | --- | --- |
@@ -118,14 +118,14 @@ VIT-51 бенчмарки не запускались. Любые оценки �
 Все фазы — последовательные `for`-циклы по `Vec<CellId>`, собранному из
 `self.cells.ids()` (BTreeMap-итератор), либо по индексам `self.bodies`. Ни
 одна фаза не использует `std::thread`/пул потоков для вычислений:
-`SimHost` (`crates/vitagene-scheduler/src/host.rs`) выделяет отдельный
+`SimHost` (`crates/runtime/scheduler/src/host.rs`) выделяет отдельный
 **один** worker-поток для изоляции от UI, но это не вычислительный
 параллелизм.
 
 ### 3.2. Представление данных
 
 - **Клетки:** `CellStore { cells: BTreeMap<CellId, Cell>, next_cell_id: u64 }`
-  (`crates/vitagene-cell/src/store.rs`). Каждый доступ — логарифмический поиск
+  (`crates/sim/cell/src/store.rs`). Каждый доступ — логарифмический поиск
   по B-дереву; `Cell` — крупная структура (пулы, lifecycle, bond slots и т.д.),
   хранится как AoS; `cells.ids().collect::<Vec<_>>()` выполняется в
   `vm_and_actions_phase`, `accumulate_light_for_cells`,
@@ -140,19 +140,19 @@ VIT-51 бенчмарки не запускались. Любые оценки �
   сортируются `order_action_envelopes` (`src/actions.rs`).
 - **Физика:** `bodies: Vec<PhysicsBody>`, поддерживаемый в отсортированном по
   `CellId` порядке (`insert_body_sorted`), `bonds: BondStore`, компоненты —
-  `ComponentTracker`. В `step_physics_with_flow` (`crates/vitagene-physics/src/step.rs`)
+  `ComponentTracker`. В `step_physics_with_flow` (`crates/sim/physics/src/step.rs`)
   строится порядок по `id`, broadphase-бакеты `BTreeMap<(i64,i64), Vec<usize>>`,
   кандидаты сортируются по `id`, разрывы связей сортируются по
   `(bond_id, cell_a, cell_b)`.
 - **Геномы:** `GenomeStore { entries: BTreeMap<u64, Entry>, by_digest, next_id }`
-  (`crates/vitagene-genome/src/store.rs`) — иммутабельное content-addressed
+  (`crates/sim/genome/src/store.rs`) — иммутабельное content-addressed
   хранилище; `&Genome` можно безопасно читать параллельно, но его поиск по
   `GenomeId` в горячем цикле идёт через `BTreeMap`.
-- **Поля мира:** `World` (`crates/vitagene-world/src/world.rs`) содержит
+- **Поля мира:** `World` (`crates/sim/world/src/world.rs`) содержит
   double-buffered `FieldStorage`, `FlowField` и `SpatialIndex`
-  (`crates/vitagene-world/src/spatial.rs`, бакеты — dense `Vec`, позиции —
+  (`crates/sim/world/src/spatial.rs`, бакеты — dense `Vec`, позиции —
   `BTreeMap<CellId, Vec2>`, поэтому выдача отсортирована по `CellId`).
-- **Хеш:** `state_hash` (`crates/vitagene-scheduler/src/hash.rs`) — BLAKE3-256
+- **Хеш:** `state_hash` (`crates/runtime/scheduler/src/hash.rs`) — BLAKE3-256
   с доменом `vitagene-sim-state-v1`. Секции идут в фиксированном порядке:
   конфиг, `tick`, counters, accumulators, RNG-потоки, поля/flow/химия/
   органические сетки, геномы (по `GenomeId`), клетки (по `CellId`), VM-состояния
@@ -174,7 +174,7 @@ VIT-51 бенчмарки не запускались. Любые оценки �
      `world.query_radius(...).into_iter().filter(...).count()` — пространственный
      запрос на каждую клетку на каждом VM-тике (30 Hz);
    - `vm.clear_trace()` и `vm.run_tick(...)`: в `begin_context`
-     (`crates/vitagene-genevm/src/vm.rs` ~633–670) создаются `Vec<u16> order`,
+     (`crates/sim/genevm/src/vm.rs` ~633–670) создаются `Vec<u16> order`,
      сортируемый по приоритету генов на **каждый** тик, и `TickReport` с
      `Vec<u16>` `genes_activated`/`genes_halted`; `run_tick` возвращает
      `StepOutcome`/`TickReport`, `action_buf` сбрасывается и заполняется
@@ -184,7 +184,7 @@ VIT-51 бенчмарки не запускались. Любые оценки �
      декодированием слова (`Instruction::from_word`) и вызовом
      `execute_instruction`; активация гена вызывает `try_activate_next` с
      проверкой промотера. Бюджет по умолчанию — 32 инструкции на VM-тик
-     (`DEFAULT_INSTRUCTIONS_PER_TICK`, `crates/vitagene-genevm/src/config.rs`),
+     (`DEFAULT_INSTRUCTIONS_PER_TICK`, `crates/sim/genevm/src/config.rs`),
      но накладные расходы на клетку (сбор входов, `clear_trace`, `order`,
      `TickReport`, BTreeMap-операции) существенны даже для «пассивных» клеток
      с коротким геномом.
@@ -229,13 +229,13 @@ VIT-51 бенчмарки не запускались. Любые оценки �
   ([03-world-chemistry-metabolism.md](../03-world-chemistry-metabolism.md),
   [04-cell-and-genevm.md](../04-cell-and-genevm.md));
 - стабильные ID (`CellId`, `GenomeId`, `BondId`, `OrganismId` — `u64`,
-  `crates/vitagene-core/src/ids.rs`);
+  `crates/sim/core/src/ids.rs`);
 - детерминированные порядки обхода в текущем коде: BTreeMap-итераторы,
   `order_action_envelopes` (`actions.rs`), сортировка пар/связей в физике,
   явный порядок секций `state_hash`;
 - `Pcg32::from_parts(seed, tick, cell_id, stream_id)` и константы доменов
-  `STREAM_SIMULATION/GENEVM/ACTIONS/MUTATION` (`crates/vitagene-core/src/rng.rs`,
-  `crates/vitagene-core/src/lib.rs`) — инфраструктура для сущностных потоков
+  `STREAM_SIMULATION/GENEVM/ACTIONS/MUTATION` (`crates/sim/core/src/rng.rs`,
+  `crates/sim/core/src/lib.rs`) — инфраструктура для сущностных потоков
   уже есть, хотя scheduler использует только два stateful-потока;
 - внешние входы журналируются (`vitagene-replay`), observer/UI отделены
   от симуляции (`SimHost`, `SimBridge`).
@@ -246,7 +246,7 @@ VIT-51 бенчмарки не запускались. Любые оценки �
 - явного execution plan / пула потоков и параметра `workers`;
 - двухфазного compute/commit с детерминированным слиянием;
 - ворот VIT-32 (тест 1/2/4/8 потоков) и Virtual Cluster harness VIT-35;
-- Criterion-замеров и профиля фаз (сейчас `benchmarks/` пуст).
+- Criterion-замеров и профиля фаз (сейчас `qa/benchmarks/` пуст).
 
 ## 4. Целевая архитектура
 
@@ -300,7 +300,7 @@ Vec<SmallActions>` (по клетке, с фиксированной ёмкос�
 
 ### 4.2. Batch GeneVM
 
-**Принцип.** Семантика GeneVM (`crates/vitagene-genevm/src/vm.rs`, ISA v1,
+**Принцип.** Семантика GeneVM (`crates/sim/genevm/src/vm.rs`, ISA v1,
 `docs/isa-v1.md`) не меняется. «Batch» означает исполнение набора
 независимых lane (клеток) в одном вызове/чанке:
 
@@ -574,7 +574,7 @@ DTO обязаны содержать **стабильные ID и канони�
    `state_hash`, allocators и последующие тики.
 2. **Дифференциальные тесты VM:** старый последовательный `GeneVm` vs
    batch lane на случайных/краевых геномах (conformance-набор
-   `crates/vitagene-genevm/src/conformance.rs`, ISA v1): одинаковые
+   `crates/sim/genevm/src/conformance.rs`, ISA v1): одинаковые
    `executed_instructions`, `faults`, `fuel`/списания, `genes_activated/
    halted`, действия и их порядок; отдельно — тесты бюджета/топлива,
    fault-инструкций, эпигенома, лимита действий.
@@ -592,7 +592,7 @@ DTO обязаны содержать **стабильные ID и канони�
    версии семантики (и решение, как соотносятся старые golden).
 7. **Ошибки/паника:** детерминированный `SimError` при сбое задачи,
    отсутствие частично применённого тика после ошибки/паники.
-8. **Бенчмарки:** Criterion-набор в `benchmarks/` (1k/10k пассивных,
+8. **Бенчмарки:** Criterion-набор в `qa/benchmarks/` (1k/10k пассивных,
    активный G0/сценарии, `workers=1/2/4/8`) с командами воспроизведения;
    сравнение «до/после» на одном эталонном ПК; цель по ускорению
    формулируется после базового профиля, а не заранее. Обязательны
@@ -601,7 +601,7 @@ DTO обязаны содержать **стабильные ID и канони�
    (в пределах шума замера).
 9. **Документация/ADR:** обновить [02-architecture.md](../02-architecture.md)
    §2.7 (план исполнения, пул, слияние), README крейтов
-   (`crates/vitagene-scheduler/README.md`) и при изменении зависимостей —
+   (`crates/runtime/scheduler/README.md`) и при изменении зависимостей —
    корневой `Cargo.toml`; новый ADR о параллельном reference-бэкенде и
    политике RNG (если она меняется).
 
@@ -719,7 +719,7 @@ halo exchange, cluster manager UI, репликация/консенсус. Вс
 ### Этап 0. Базовые замеры, golden-база и ADR
 
 - **Цель:** зафиксировать эталон до любых изменений представления.
-- **Действия:** Criterion-инфраструктура в `benchmarks/` (пассивные
+- **Действия:** Criterion-инфраструктура в `qa/benchmarks/` (пассивные
   1k/10k, активный G0/сценарии, per-phase профиль); набор golden-хешей
   (хеш на тиках для коротких сценариев, финальные хеши S1–S3/G0/G1/G2);
   черновик ADR о параллельном reference-бэкенде/пуле/RNG-политике
@@ -895,11 +895,11 @@ halo exchange, cluster manager UI, репликация/консенсус. Вс
 
 | Область | Файлы |
 | --- | --- |
-| Scheduler | `crates/vitagene-scheduler/src/{lib.rs, sim.rs, config.rs, hash.rs, actions.rs, host.rs, audit.rs, frame.rs, env.rs, error.rs, tests.rs}`, `crates/vitagene-scheduler/README.md` |
-| GeneVM | `crates/vitagene-genevm/src/{vm.rs, state.rs, inputs.rs, trace.rs, config.rs, lib.rs, conformance.rs}` |
-| Ядро/ID/RNG | `crates/vitagene-core/src/{ids.rs, rng.rs, fx.rs, vec2.rs, lib.rs}` |
-| Клетки/геномы | `crates/vitagene-cell/src/{store.rs, cell.rs, lifecycle.rs}`, `crates/vitagene-genome/src/{store.rs, genome.rs}` |
-| Мир/физика | `crates/vitagene-world/src/{world.rs, spatial.rs, field.rs, config.rs}`, `crates/vitagene-physics/src/{step.rs, body.rs, bond.rs}` |
+| Scheduler | `crates/runtime/scheduler/src/{lib.rs, sim.rs, config.rs, hash.rs, actions.rs, host.rs, audit.rs, frame.rs, env.rs, error.rs, tests.rs}`, `crates/runtime/scheduler/README.md` |
+| GeneVM | `crates/sim/genevm/src/{vm.rs, state.rs, inputs.rs, trace.rs, config.rs, lib.rs, conformance.rs}` |
+| Ядро/ID/RNG | `crates/sim/core/src/{ids.rs, rng.rs, fx.rs, vec2.rs, lib.rs}` |
+| Клетки/геномы | `crates/sim/cell/src/{store.rs, cell.rs, lifecycle.rs}`, `crates/sim/genome/src/{store.rs, genome.rs}` |
+| Мир/физика | `crates/sim/world/src/{world.rs, spatial.rs, field.rs, config.rs}`, `crates/sim/physics/src/{step.rs, body.rs, bond.rs}` |
 | Headless/UI | `apps/headless/src/{main.rs, manifest.rs}` |
 | Документация | [AGENTS.md](../../AGENTS.md), [docs/README.md](../README.md), [02-architecture.md](../02-architecture.md), [05-multicellularity-and-intelligence.md](../05-multicellularity-and-intelligence.md), [07-evolution-analytics.md](../07-evolution-analytics.md), [08-roadmap-and-quality.md](../08-roadmap-and-quality.md), [12-big-research-decisions.md](../12-big-research-decisions.md), [14-nexus-decisions.md](../14-nexus-decisions.md), [15-synapse-decisions.md](../15-synapse-decisions.md), [ADR-0010](../adr/0010-distribution-ready-invariants.md), [ADR-0011](../adr/0011-synapse-agent-access-and-skills.md) |
 | Скиллы | `.opencode/skills/vitagene-determinism/SKILL.md` |

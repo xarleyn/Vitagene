@@ -157,7 +157,7 @@ target/release/vitagene-bench run --benchmark-id P10K --seed 42 \
 
 ## Ограничения
 
-- Baseline `benchmarks/REPORT.md` фиксирует состояние до VIT-57;
+- [Первая серия](../benchmarks/REPORT.md) фиксирует состояние до VIT-57.
   текущий backend поддерживает `workers=1/2/4/8` (параллельна только
   chunked VM-фаза; физика/метаболизм/эволюция пока последовательны).
 - Плотные SoA-арены для `CellStore`/`vm_states` не внедрялись: оптимизации

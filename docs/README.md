@@ -4,6 +4,10 @@
 написаны так, чтобы их можно было читать по отдельности, но связаны ссылками и
 опираются на общий глоссарий.
 
+Для навигации по репозиторию смотри [ADR-0028](adr/0028-workspace-domain-layout.md).
+В [каталоге проверок](../qa/README.md) собраны команды для воспроизведения
+экспериментов и сверки их с эталонами.
+
 ## Карта документов
 
 | # | Документ | Назначение |
@@ -101,7 +105,7 @@
 | [0025](adr/0025-event-driven-cell-vfx.md) | Событийные анимации клеточных взаимодействий (VFX v1): эфемерный поток событий, attack/damage/death/transfer/signal, reduced motion и лимиты | Accepted |
 | [0026](adr/0026-kin-recognition-and-surface-identity-v2.md) | Kin recognition и surface identity v2: кассета `KIN1`, метрика родства, `SCAN`-слоты 8..15, selector flags, мутации/HGT, совместимость | Accepted |
 | [0027](adr/0027-shared-gpui-ui-kit.md) | Общий GPUI UI kit `vitagene-ui-kit`: границы зависимостей, владение design tokens v0, примитивы и поэтапная миграция UI-крейтов (VIT-180) | Accepted |
-| [0028](adr/0028-workspace-domain-layout.md) | Доменная структура репозитория: `crates/{sim,runtime,ui}`, `assets/` и `qa/`; замечания к исходному плану и поэтапная миграция workspace (VIT-201) | Proposed |
+| [0028](adr/0028-workspace-domain-layout.md) | Структура репозитория и границы зависимостей симуляции, исполнения и интерфейса (VIT-201) | Accepted |
 | [0042](adr/0042-living-membrane.md) | Общая защита от укусов, сигнал об атаке и восстановление ткани после потери соседа | Accepted |
 | [0050](adr/0050-compact-organism-history.md) | Компактная запись полных родословных в больших мирах и совместимость со старыми сохранениями | Accepted |
 | [0051](adr/0051-wound-closure.md) | Стягивание краёв, доставка строительного материала и восстановление нескольких мест потери | Accepted |

@@ -111,12 +111,12 @@
 
 | Участник | Где находится | Роль | Что использует | Статус |
 | --- | --- | --- | --- | --- |
-| `SimHost` / планировщик | `crates/vitagene-scheduler/src/host.rs`, `SimBridge`/`SchedulerBackend` | Продюсер ответов, событий, кадров; авторитет состояния | `SimRequestV1` → `SimReplyV1`; `SimEventBatchV1`/`SimFrameV1`; `GetCapabilities` | **Есть** |
+| `SimHost` / планировщик | `crates/runtime/scheduler/src/host.rs`, `SimBridge`/`SchedulerBackend` | Продюсер ответов, событий, кадров; авторитет состояния | `SimRequestV1` → `SimReplyV1`; `SimEventBatchV1`/`SimFrameV1`; `GetCapabilities` | **Есть** |
 | GPUI desktop | `apps/desktop/src/sim_bridge.rs` (`SimBridge`, `SchedulerBackend`) | Клиент v1; потребитель кадров/результатов/ошибок | Команды `Play/Pause/Step/SetSpeed`, `SubscribeFrames/RequestKeyframe`; запросы `GetWorldSummary/GetCell/GetCells/GetGenome/DisassembleGenome/GetCapabilities`; `SimFrameV1` | **Есть** |
 | Headless CLI + Run Manifest | `apps/headless/src/main.rs`, `manifest.rs` | Запуск мира, продюсер Run Manifest и replay-сводки; сейчас не wire-клиент шлюза | Прямой вызов планировщика/ядра; JSON-сценарий; `RunManifest` (`vitagene.run-manifest`, schema 1) | **Есть** (CLI/Manifest) |
-| `vitagene-protocol` тесты и golden-фикстуры | `crates/vitagene-protocol/tests/` | Эталонный потребитель/производитель байтов для всех кодеков | `SimMessageV1`, `SimV2Message`, `ManifestV1`, `.vgo`/`.vgs`, фикстуры | **Есть** |
-| Персистентность | `crates/vitagene-persistence`, форматы в `vitagene-protocol` | Продюсер/потребитель `.vgo`, `.vgs`, `ManifestV1`, `ObjectKind 1..=14` | Секции `schema_version=1`; `required`/optional | **Есть** (P0/P1); P2–P4 — **План** (VIT-23/53/59) |
-| Replay | `crates/vitagene-replay` | Продюсер/потребитель журнала внешних входов и `ReplayCompatibility` | `InputRecord` (заголовок 32 Б оценки), `ReplayCompatibility`, `CompatibilityReport` | **Есть** (журнал/сравнение); runner — **План** |
+| `vitagene-protocol` тесты и golden-фикстуры | `crates/runtime/protocol/tests/` | Эталонный потребитель/производитель байтов для всех кодеков | `SimMessageV1`, `SimV2Message`, `ManifestV1`, `.vgo`/`.vgs`, фикстуры | **Есть** |
+| Персистентность | `crates/runtime/persistence`, форматы в `vitagene-protocol` | Продюсер/потребитель `.vgo`, `.vgs`, `ManifestV1`, `ObjectKind 1..=14` | Секции `schema_version=1`; `required`/optional | **Есть** (P0/P1); P2–P4 — **План** (VIT-23/53/59) |
+| Replay | `crates/runtime/replay` | Продюсер/потребитель журнала внешних входов и `ReplayCompatibility` | `InputRecord` (заголовок 32 Б оценки), `ReplayCompatibility`, `CompatibilityReport` | **Есть** (журнал/сравнение); runner — **План** |
 | Read-only MCP adapter | Пока кода нет | Будущий клиент headless `SimHost` и MCP-сервер для агентов | Только read-only подмножество `SimQuery`; MCP `2026-07-28` | **План** (VIT-41) |
 | ASP.NET server | `apps/server/` | Заглушка вне Cargo workspace; сейчас только `GET /health` | Будущая тонкая обёртка над `vitagene-protocol`/CLI; ядро остаётся Rust/headless | **План** |
 | Genome Debugger/Lab UI | Будущий UI | Клиент v1 DTO/трассы и будущих DTO; честные `Unavailable` | v1 trace/breakpoint сообщения (хост пока не реализует) + будущие `GetCellVm`/`Sensors` | **План** (VIT-44, VIT-54) |

@@ -32,7 +32,7 @@ ISA, придавать силуэту механический эффект и�
 ## Сколько даёт переключение
 
 По [ADR-0013](../adr/0013-functional-phenotype-and-trait-economy.md) и
-[параметрам оболочки](../../crates/vitagene-cell/src/envelope.rs)
+[параметрам оболочки](../../crates/sim/cell/src/envelope.rs)
 при частоте метаболизма 10 Гц за 120 тиков ночи проходят 20 оплат. Пигмент
 уровня 0,75 при ставке 1 u стоит 15 u за такую ночь. Столько максимально
 можно сэкономить при его полном отключении, если нет защитной пользы,
@@ -63,14 +63,14 @@ ISA, придавать силуэту механический эффект и�
 Для повторения укажи каждую из трёх программ в параметре `--genome`.
 
 ```sh
-cargo run --locked --release -p vitagene-headless -- --scenario scenarios/genesis_phototroph.json --genome genomes/reference/g0_phototroph.asm --ticks 480 --summary-every 60 --no-timing
+cargo run --locked --release -p vitagene-headless -- --scenario assets/scenarios/genesis_phototroph.json --genome assets/genomes/reference/g0_phototroph.asm --ticks 480 --summary-every 60 --no-timing
 ```
 
 Совпали все восемь промежуточных сводок, счётчики и итоговый баланс.
 Хеши различаются, поскольку сохранённые геномы разные. Проверка охватывает
 одну культуру без охотников. Из неё нельзя вывести эффект иной геометрии
 столкновений или видимости. В текущем мире пигменты считывает
-[этап обслуживания](../../crates/vitagene-scheduler/src/sim/envelope.rs),
+[этап обслуживания](../../crates/runtime/scheduler/src/sim/envelope.rs),
 а радиус вычисляет физика из запасов ткани. Размер нарисованных лепестков
 не входит в эти расчёты.
 

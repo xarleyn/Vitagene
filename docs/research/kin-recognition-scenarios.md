@@ -10,11 +10,11 @@
   [kin-recognition-and-swarm-identity.md](kin-recognition-and-swarm-identity.md),
   [kin-signaling-memory-and-cheater-defense.md](kin-signaling-memory-and-cheater-defense.md),
   [economy-calibration.md](economy-calibration.md),
-  [genomes/reference/README.md](../../genomes/reference/README.md),
-  [scenarios/README.md](../../scenarios/README.md),
+  [assets/genomes/reference/README.md](../../assets/genomes/reference/README.md),
+  [assets/scenarios/README.md](../../assets/scenarios/README.md),
   [apps/headless/README.md](../../apps/headless/README.md),
-  [kin_reference_behavior.rs](../../crates/vitagene-scheduler/tests/kin_reference_behavior.rs),
-  [kin_identity_integration.rs](../../crates/vitagene-scheduler/tests/kin_identity_integration.rs).
+  [kin_reference_behavior.rs](../../crates/runtime/scheduler/tests/kin_reference_behavior.rs),
+  [kin_identity_integration.rs](../../crates/runtime/scheduler/tests/kin_identity_integration.rs).
 
 ## 1. Краткий итог
 
@@ -106,7 +106,7 @@
    соседей, компоненты связей и т.п.
 3. Поэтому детальные серии S9–S12 выполнены временным release-harness на
    публичном API `vitagene-scheduler`, а штатный CLI использован для smoke-проверки
-   смешанного мира, детерминизма и аудита (см. также `scenarios/s4_predation_detritus.json`).
+   смешанного мира, детерминизма и аудита (см. также `assets/scenarios/s4_predation_detritus.json`).
 
 ### 2.2 Конфигурация испытаний
 
@@ -621,8 +621,8 @@ KIN1-разнообразие меняется слабо (см. §5.2). Пря�
      и (опционально) стартовой энергии/лимитов, чтобы S11-порог/мутации
      запускались штатным CLI;
   2) вынести референсные геномы-фикстуры `kinA`/`kinB`/`halfA` (или `g17B`)
-     в `genomes/reference/` отдельной карточкой, если S9–S12 промотируются в
-     `scenarios/` (сейчас их можно собрать только harness-ом/копиями);
+     в `assets/genomes/reference/` отдельной карточкой, если S9–S12 промотируются в
+     `assets/scenarios/` (сейчас их можно собрать только harness-ом/копиями);
   3) зафиксировать бюджеты прогонов: S9/S11 mixed 400–600 тиков, S10/S12 — после
      починки `g17`; для S11 добавить вариант `mutation_rate_ppm=100000` при
      `kin=1M` как положительный контроль KIN1-мутаций.

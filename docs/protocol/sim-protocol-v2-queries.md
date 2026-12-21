@@ -944,7 +944,7 @@ limit }`; никакие длинные поля не читаются/не ал
   `FITNESS_VERSION`, `LEADERBOARD_MINOR=2`, `MAX_LEADERBOARD_PAGE=256`,
   `MAX_LEADERBOARD_SCAN=131072`), строгая валидация, canonical-порядки,
   лимиты §8;
-- 11 golden-фикстур в `crates/vitagene-protocol/tests/fixtures/`:
+- 11 golden-фикстур в `crates/runtime/protocol/tests/fixtures/`:
   `sim_v2_queries_get_cell_vm_request.bin` (146 Б),
   `sim_v2_queries_get_field_request.bin` (169 Б),
   `sim_v2_queries_cell_vm_reply.bin` (332 Б),

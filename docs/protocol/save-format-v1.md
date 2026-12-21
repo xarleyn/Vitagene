@@ -205,7 +205,7 @@ Payload манифеста содержит как минимум:
 
 ## 6. Обязательные golden-фикстуры и тесты
 
-В `tests/` (или `crates/vitagene-persistence/tests/fixtures/`) хранить
+В `tests/` (или `crates/runtime/persistence/tests/fixtures/`) хранить
 бинарные эталоны для:
 
 - минимального мира, клеток, VM, связей, тайла поля, генома, RNG-состояния;
@@ -444,7 +444,7 @@ capture и `FrameGap` — производные/неавторитетные д
   отклонение phantom-полей); старые v2-снимки без v12 читаются с
   документированными defaults (external matter fallback из replay, global
   `u128` из legacy `u64`, пустые scoped-счётчики). Golden-векторы
-  `SRH2-00..08`: `crates/vitagene-protocol/tests/fixtures/state_root_v2_vectors.json`.
+  `SRH2-00..08`: `crates/runtime/protocol/tests/fixtures/state_root_v2_vectors.json`.
 
 ### Круговорот газов в конфигурации мира v2 (VIT-217)
 

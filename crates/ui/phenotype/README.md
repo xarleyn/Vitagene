@@ -41,5 +41,5 @@ cargo test -p vitagene-ui-phenotype
 cargo clippy -p vitagene-ui-phenotype --all-targets -- -D warnings
 ```
 
-Спецификация: [docs/06-interface-gpui.md](../../docs/06-interface-gpui.md),
-[ADR-0021](../../docs/adr/0021-cell-careers-and-leaderboards.md).
+Спецификация: [docs/06-interface-gpui.md](../../../docs/06-interface-gpui.md),
+[ADR-0021](../../../docs/adr/0021-cell-careers-and-leaderboards.md).

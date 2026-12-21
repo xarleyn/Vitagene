@@ -40,7 +40,7 @@
 восстановление между столкновением и реакцией и отказ при испорченном
 сигнале. Контрольный геном продолжает прежний курс после удара.
 
-В [«Касании рифа»](../../scenarios/reef_contact.json) при seed 43
+В [«Касании рифа»](../../assets/scenarios/reef_contact.json) при seed 43
 разведчики 2 и 3 на такте 104 уходят на запад. Разведчика 1 течение
 прижимает к скале с южной стороны, и на том же такте он уходит на юг.
 Разведчик 4 разворачивается на такте 176. К такту 600 живы все четверо,
@@ -51,5 +51,5 @@
 ```sh
 cargo test -p vitagene-scheduler --lib straits
 cargo test -p vitagene-desktop reef_contact -- --nocapture
-cargo run -p vitagene-headless -- --scenario scenarios/reef_contact.json --ticks 600
+cargo run -p vitagene-headless -- --scenario assets/scenarios/reef_contact.json --ticks 600
 ```

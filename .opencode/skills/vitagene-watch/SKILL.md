@@ -42,4 +42,4 @@ limit=64 в `vitagene_wait_events`. Пустой ответ завершает �
   get_cell, get_organism и get_lineage. Без выборки не экстраполируй одну
   клетку на весь мир. Ночь сравнивай с ночью.
 
-См. `crates/vitagene-mcp/README.md`, ADR-0011, ADR-0024 и ADR-0032.
+См. `crates/runtime/mcp/README.md`, ADR-0011, ADR-0024 и ADR-0032.

@@ -23,21 +23,21 @@
 [sim-protocol-v1.md](../protocol/sim-protocol-v1.md),
 [gpui-wgpu-viewport-spike.md](gpui-wgpu-viewport-spike.md) (VIT-52).
 
-Опорный код (только чтение): [vitagene-render README](../../crates/vitagene-render/README.md),
-[snapshot.rs](../../crates/vitagene-render/src/snapshot.rs),
-[frame.rs](../../crates/vitagene-render/src/frame.rs),
-[atlas.rs](../../crates/vitagene-render/src/atlas.rs),
-[picking.rs](../../crates/vitagene-render/src/picking.rs),
+Опорный код (только чтение): [vitagene-render README](../../crates/runtime/render/README.md),
+[snapshot.rs](../../crates/runtime/render/src/snapshot.rs),
+[frame.rs](../../crates/runtime/render/src/frame.rs),
+[atlas.rs](../../crates/runtime/render/src/atlas.rs),
+[picking.rs](../../crates/runtime/render/src/picking.rs),
 [world_viewport.rs](../../apps/desktop/src/world_viewport.rs),
 [main.rs](../../apps/desktop/src/main.rs),
-[protocol/sim/frame.rs](../../crates/vitagene-protocol/src/sim/frame.rs),
-[protocol/dto.rs](../../crates/vitagene-protocol/src/dto.rs),
-[scheduler/frame.rs](../../crates/vitagene-scheduler/src/frame.rs),
-[world/field.rs](../../crates/vitagene-world/src/field.rs),
-[cell README](../../crates/vitagene-cell/README.md),
-[signaling README](../../crates/vitagene-signaling/README.md),
-[chemistry README](../../crates/vitagene-chemistry/README.md),
-[render_pipeline.rs](../../crates/vitagene-render/tests/render_pipeline.rs).
+[protocol/sim/frame.rs](../../crates/runtime/protocol/src/sim/frame.rs),
+[protocol/dto.rs](../../crates/runtime/protocol/src/dto.rs),
+[scheduler/frame.rs](../../crates/runtime/scheduler/src/frame.rs),
+[world/field.rs](../../crates/sim/world/src/field.rs),
+[cell README](../../crates/sim/cell/README.md),
+[signaling README](../../crates/sim/signaling/README.md),
+[chemistry README](../../crates/sim/chemistry/README.md),
+[render_pipeline.rs](../../crates/runtime/render/tests/render_pipeline.rs).
 
 ## 1. Назначение и границы
 
@@ -359,8 +359,8 @@
 и визуализации; сейчас — `Unavailable`/отсутствуют.
 
 Термины метаданных слоя (VIT-47, `RenderFieldLayer` в
-[snapshot.rs](../../crates/vitagene-render/src/snapshot.rs) и `FieldLayerView` в
-[frame.rs](../../crates/vitagene-render/src/frame.rs)):
+[snapshot.rs](../../crates/runtime/render/src/snapshot.rs) и `FieldLayerView` в
+[frame.rs](../../crates/runtime/render/src/frame.rs)):
 
 | Поле | Смысл | Как использовать в UI |
 | --- | --- | --- |
@@ -558,7 +558,7 @@
   клеток; density/overplotting на `Lod0`; ограничивать число одновременно
   включённых слоёв и предупреждать, если слой требует агрегации. Любые новые
   каналы (паттерны, потоки, кольца) должны иметь замер стоимости в
-  `benchmarks/` ([docs/08, §8.4](../08-roadmap-and-quality.md#84-производительность-правила-измерения));
+  `qa/benchmarks/` ([docs/08, §8.4](../08-roadmap-and-quality.md#84-производительность-правила-измерения));
   текущие 120 FPS/4.7 мс — только синтетическое демо.
 
 ## 8. Требования к аналитике и протоколу (чего не хватает)
@@ -578,7 +578,7 @@
 | Слои полей | Метаданные `FieldTileV1`: `units`, `range`, `scale`, `derived`, `tick`, границы/размер тайла, `opacity`; каталог `field_id/layer/channel` → канал/единицы; `GetField`/подписка; значения или нормализованный буфер для `RenderFieldLayer` | VIT-47 (контракт `RenderFieldLayer` уже есть в `vitagene-render`), `docs/06`/протокол v1 gaps, VIT-54 |
 | Аналитика/Timeline/события | `GetAnalytics`, `GetMilestones`, `GetLineage`, список событий/снимков для таймлайна и replay-просмотра; явный gap/resync | [docs/06, §6.9](../06-interface-gpui.md#69-доступность-i18n-протокол-тестирование-и-текущее-состояние), VIT-24, VIT-46, VIT-54 |
 | Произвольные/массовые визуализации | Агрегированные плотности для LOD0, палитра/атласы, бюджеты; путь этапа B (offscreen `wgpu`/внешняя текстура/readback) с замером GPUI-стороны | VIT-28, VIT-30 (бенчмарки), VIT-52 (спайк), ADR-0004 |
-| Тестируемость | Golden `ViewFrame`/пиксельные или контрактные тесты палитры, легенды, `palette_version`, `Unavailable`, non-color статусов, reduced motion; проверка T01/T17 | `crates/vitagene-render/tests`, `apps/desktop` UI-тесты, [docs/08](../08-roadmap-and-quality.md) |
+| Тестируемость | Golden `ViewFrame`/пиксельные или контрактные тесты палитры, легенды, `palette_version`, `Unavailable`, non-color статусов, reduced motion; проверка T01/T17 | `crates/runtime/render/tests`, `apps/desktop` UI-тесты, [docs/08](../08-roadmap-and-quality.md) |
 
 Дополнительно:
 

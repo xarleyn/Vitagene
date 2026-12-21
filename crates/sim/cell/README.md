@@ -25,7 +25,7 @@
   `preview_death_with_config`; при делении дочь наследует геном, но не
   построенную стенку. `repair_with_envelope` восстанавливает сначала
   `envelope_integrity`, затем `damage_raw` атомарно по энергии.
-- Пигменты PHN1 (VIT-88, [ADR-0013 §4](../../docs/adr/0013-functional-phenotype-and-trait-economy.md)).
+- Пигменты PHN1 (VIT-88, [ADR-0013 §4](../../../docs/adr/0013-functional-phenotype-and-trait-economy.md)).
   При стандартных коэффициентах тёплый пигмент усиливает захват света максимум на 50%,
   тёмный затеняет слабый свет, тёмный и холодный снижают урон от света и
   токсинов. Насыщенность влияет только на цвет. Планировщик переводит плату
@@ -41,4 +41,4 @@
 - Нет центрального контроллера организма.
 - Не исполняет GeneVM (это `vitagene-genevm`) и не применяет действия (это `vitagene-scheduler`).
 
-Спецификация: [docs/04-cell-and-genevm.md](../../docs/04-cell-and-genevm.md).
+Спецификация: [docs/04-cell-and-genevm.md](../../../docs/04-cell-and-genevm.md).

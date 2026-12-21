@@ -43,8 +43,14 @@
 
 ## Архитектурные границы
 
-- `gpui` и `gpui_platform` разрешены **только** в `apps/vitagene-desktop` (и, при необходимости,
-  в UI-крейтах с префиксом `vitagene-ui-*`). Ядро о GPUI не знает.
+- При смене зависимостей или размещения крейта сверяйся с [ADR-0028](docs/adr/0028-workspace-domain-layout.md)
+  и правилами [симуляции](crates/sim/AGENTS.md), [исполнения](crates/runtime/AGENTS.md)
+  или [интерфейса](crates/ui/AGENTS.md). Внутренние зависимости наследуй из корневого
+  `Cargo.toml`. Имена пакетов Cargo сохраняют префикс `vitagene-`.
+- `gpui` и `gpui_platform` разрешены **только** в `apps/desktop` и `crates/ui/*`.
+- Геномы и сценарии лежат в `assets/`. Внутри сценариев пути отсчитываются
+  от файла JSON. В архивах и встроенной библиотеке имена начинаются с
+  `genomes/` и `scenarios/`. Команды из `scripts/` запускай из корня.
 - `wgpu`/WGSL не попадают в ядро симуляции: GPU — ускоритель полей и рендеринга,
   авторитетное состояние мира живёт в CPU-ядре (до появления отдельного обоснованного ADR).
 - Фиксированная арифметика (Q16.16 / целочисленная) обязательна в симуляции и GeneVM.
@@ -68,7 +74,7 @@
 4. **Изменение UI** → сверить с дизайн-токенами и границами из `docs/06-interface-gpui.md`;
    симуляция не должна знать о UI.
 5. **Производительность** → без замеров Criterion не заявлять ускорение; цели по масштабу
-   из `docs/02-architecture.md` считаются достигнутыми только после бенчмарка в `benchmarks/`.
+   из `docs/02-architecture.md` считаются достигнутыми только после бенчмарка в `qa/benchmarks/`.
 
 ## Команды
 
@@ -77,16 +83,16 @@
 Windows SDK и `fxc.exe` (debug-сборка обходится без `fxc.exe`).
 
 ```sh
-cargo check --workspace
-cargo test --workspace
-cargo run -p vitagene-desktop                 # статическая GPUI-оболочка этапа 0
-cargo run -p vitagene-headless                # заглушка CLI
-# Появятся по мере реализации:
-# cargo fmt --all -- --check
-# cargo clippy --workspace --all-targets -- -D warnings
-# cargo run -p vitagene-headless -- --seed 42 --ticks 10000
-# cargo run -p vitagene-desktop --release
-# cargo bench --workspace
+cargo check --workspace --locked
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo test --manifest-path qa/fuzz/Cargo.toml --no-default-features --locked
+dotnet run --file scripts/check-workspace-layout.cs
+dotnet run --file scripts/check-doc-links.cs
+cargo run -p vitagene-desktop --release
+cargo run -p vitagene-headless -- --scenario assets/scenarios/genesis_phototroph.json
+cargo bench -p vitagene-bench
 ```
 
 Опциональный `apps/server` (ASP.NET Core, вне MVP и вне Cargo workspace):

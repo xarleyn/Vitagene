@@ -73,7 +73,7 @@ VIT-101 исследует путь к 100k–1M, не меняя wire-байт�
 ### 2. Bounded capture: прототип в `vitagene-scheduler::viewport_capture`
 
 Реализован новый модуль
-[`crates/vitagene-scheduler/src/viewport_capture.rs`](../../crates/vitagene-scheduler/src/viewport_capture.rs):
+[`crates/runtime/scheduler/src/viewport_capture.rs`](../../crates/runtime/scheduler/src/viewport_capture.rs):
 
 - `ViewportCaptureLimits { max_cells, max_bonds, max_frame_bytes,
   max_work_units }` — явные лимиты; значения по умолчанию совпадают с

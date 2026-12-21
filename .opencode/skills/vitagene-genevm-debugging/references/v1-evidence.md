@@ -47,11 +47,11 @@
 
 | Что | Где |
 | --- | --- |
-| ISA v1 (45 op), лимиты VGEN | `crates/vitagene-genome/src/isa.rs`, `genome.rs`, `asm.rs` |
-| VM, состояние, трасса, входы | `crates/vitagene-genevm/src/vm.rs`, `state.rs`, `trace.rs`, `config.rs`, `inputs.rs` |
-| Trace/breakpoint DTO и лимиты | `crates/vitagene-protocol/src/sim/reply.rs`, `request.rs`, `registry.rs` |
-| Тесты GeneVM | `crates/vitagene-genevm/tests/genevm_tests.rs` |
-| Тесты протокола | `crates/vitagene-protocol/tests/sim_protocol.rs` |
+| ISA v1 (45 op), лимиты VGEN | `crates/sim/genome/src/isa.rs`, `genome.rs`, `asm.rs` |
+| VM, состояние, трасса, входы | `crates/sim/genevm/src/vm.rs`, `state.rs`, `trace.rs`, `config.rs`, `inputs.rs` |
+| Trace/breakpoint DTO и лимиты | `crates/runtime/protocol/src/sim/reply.rs`, `request.rs`, `registry.rs` |
+| Тесты GeneVM | `crates/sim/genevm/tests/genevm_tests.rs` |
+| Тесты протокола | `crates/runtime/protocol/tests/sim_protocol.rs` |
 
 ## Тесты и команды
 

@@ -158,7 +158,7 @@ checkpoint-е, чтобы не дублировать события после 
 `shannon_entropy` / `effective_genomes` в `PopulationMetrics`) — целочисленная
 и Q16.16 с фиксированным округлением; детали аппроксимаций, границ насыщения
 и цензурирования описаны в
-[`crates/vitagene-analytics/README.md`](../crates/vitagene-analytics/README.md).
+[`crates/runtime/analytics/README.md`](../crates/runtime/analytics/README.md).
 
 Scorecards лидерборда (модуль `fitness`, ADR-0021) считаются по
 `CellCareerSummary` / `CareerCounters` теми же целочисленными и Q16.16
@@ -204,7 +204,7 @@ Scorecards лидерборда (модуль `fitness`, ADR-0021) считаю�
   success-ratio.
 
 Детали формул, границ насыщения и API (`metrics_for_career`,
-`metrics_for_group`, `pareto_flags*`) — в `crates/vitagene-analytics/README.md`
+`metrics_for_group`, `pareto_flags*`) — в `crates/runtime/analytics/README.md`
 и модуле `fitness`.
 
 Наблюдаемые профили метрик для рейтингов/политик отбора (цензурирование,

@@ -1,7 +1,7 @@
 # Что очищает воду в Лазурной Бухте
 
 20 декабря 2026 года · VIT-223 · [Правила опыта](../adr/0036-filter-bay.md) ·
-[Сценарий](../../scenarios/filter_bay.json)
+[Сценарий](../../assets/scenarios/filter_bay.json)
 
 К концу двенадцатых суток в трёх мирах с очисткой в воде осталось от
 5,62 до 7,75q X. При отключении очистки осталось от 421 до 427q.
@@ -25,7 +25,7 @@ cargo run --release --locked -p vitagene-desktop -- --filter-bay --start-paused
 
 ## Цена защиты
 
-В изолированном опыте [Страж](../../genomes/defense/mantle.asm) начинает
+В изолированном опыте [Страж](../../assets/genomes/defense/mantle.asm) начинает
 в центре первого пятна с 512u. Мутации отключены. Когда в воде есть X и
 оболочка уже повреждена, Страж укрепляет её и чинит. За 300 тактов
 основатель оплатил три усиления по 4u и ремонт за 163/256u сверх
@@ -44,7 +44,7 @@ cargo run --release --locked -p vitagene-desktop -- --filter-bay --start-paused
 
 ## Что остаётся после Чистильщика
 
-[Чистильщик](../../genomes/defense/filter.asm) при старте берёт курс
+[Чистильщик](../../assets/genomes/defense/filter.asm) при старте берёт курс
 от ближайшей клетки и движется на свету. При местном X и запасе энергии
 от 96u он собирает
 до 1q за один шаг обмена. Порция может собраться из дробных остатков.
@@ -130,7 +130,7 @@ cargo run --release --locked -p vitagene-desktop -- --filter-bay --start-paused
 cargo test --locked -p vitagene-scheduler --test toxin_guard
 cargo test --locked -p vitagene-headless --test lagoon_cleanup
 cargo test --release --locked -p vitagene-headless --test lagoon_filtration -- --include-ignored --nocapture --test-threads=1
-cargo run --locked --release -p vitagene-headless -- --scenario scenarios/filter_bay.json --ticks 36000 --summary-every 600 --no-timing
+cargo run --locked --release -p vitagene-headless -- --scenario assets/scenarios/filter_bay.json --ticks 36000 --summary-every 600 --no-timing
 ```
 
 При `VIT223_MAP=1` длинный опыт выводит 17 срезов каждой из шести

@@ -54,8 +54,8 @@ description: Валидация персистентности Vitagene v1 — c
    ADR-0005/0010/0011.
 2. Прогнать тесты:
    `cargo test -p vitagene-protocol -p vitagene-persistence --offline`.
-3. Проверить golden-фикстуры в `crates/vitagene-protocol/tests/fixtures/` и
-   `crates/vitagene-persistence/tests/fixtures/`; не переписывать эталоны под
+3. Проверить golden-фикстуры в `crates/runtime/protocol/tests/fixtures/` и
+   `crates/runtime/persistence/tests/fixtures/`; не переписывать эталоны под
    новое поведение без версии схемы/ADR.
 4. Для новых/изменённых путей добавить roundtrip, повреждённые входы
    (magic/длина/digest/перекрытия/усечённый footer/лимиты), детерминизм

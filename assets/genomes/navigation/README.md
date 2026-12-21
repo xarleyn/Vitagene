@@ -125,9 +125,9 @@
 
 ## Воспроизведение
 
-[Изолированные опыты](../../crates/vitagene-scheduler/tests/navigation.rs)
+[Изолированные опыты](../../../crates/runtime/scheduler/tests/navigation.rs)
 используют правила 2, отключённые мутации и темноту, кроме проверки деления.
-[Опыт в проливах](../../apps/headless/tests/straits_navigation.rs) загружает
+[Опыт в проливах](../../../apps/headless/tests/straits_navigation.rs) загружает
 встроенный сценарий правил 8 из сборки без внешних файлов.
 В каждом опыте проверяется баланс, в проливах также замкнутые суммы
 газов и вещества. Последняя команда запускает два трёхлетних опыта.
@@ -138,5 +138,5 @@ cargo test --locked --offline -p vitagene-headless --test straits_navigation -- 
 cargo test --release --locked --offline -p vitagene-headless --test straits_navigation -- three_year --ignored --nocapture
 ```
 
-[Решение ADR-0045](../../docs/adr/0045-navigation-memory-and-signals.md)
+[Решение ADR-0045](../../../docs/adr/0045-navigation-memory-and-signals.md)
 описывает границы памяти и передачи местного сигнала.

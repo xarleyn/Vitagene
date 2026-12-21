@@ -1,4 +1,4 @@
-# genomes/experiments
+# assets/genomes/experiments
 
 Геномы, сохранённые из экспериментов и эволюционных прогонов (включая
 checkpoint-ы milestone-ов и интересные находки). Появятся на этапах 4+.

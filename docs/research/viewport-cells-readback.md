@@ -76,7 +76,7 @@ cargo run --release -p vitagene-gpu --example viewport_cells_readback -- --frame
 
 ## Что рисует пример
 
-[Сцена](../../crates/vitagene-gpu/examples/viewport_cells_readback/scene.rs)
+[Сцена](../../crates/runtime/gpu/examples/viewport_cells_readback/scene.rs)
 заполняет экран сеткой 125 × 80 или 400 × 250. Каждый центр попадает в свой
 пиксель. Радиус составляет от 36 до 42 % меньшего шага сетки. Клетки полностью
 видны и не перекрываются. В каждом кадре CPU заново собирает буфер и меняет
@@ -84,7 +84,7 @@ cargo run --release -p vitagene-gpu --example viewport_cells_readback -- --frame
 и содержит центр, два радиуса в координатах экрана и RGBA8.
 
 Один вызов `draw` задаёт по два треугольника на экземпляр.
-[Шейдер WGSL](../../crates/vitagene-gpu/examples/viewport_cells_readback/cells.wgsl)
+[Шейдер WGSL](../../crates/runtime/gpu/examples/viewport_cells_readback/cells.wgsl)
 обрезает углы, затемняет тело к краю, выделяет мембрану и смешивает
 полупрозрачный край с непрозрачным чёрным фоном. Целевая текстура имеет
 формат `Bgra8Unorm`. Если доступен только `Rgba8Unorm`, CPU меняет местами
@@ -101,7 +101,7 @@ cargo run --release -p vitagene-gpu --example viewport_cells_readback -- --frame
 
 ## Как читать время
 
-В [измерителе](../../crates/vitagene-gpu/examples/viewport_cells_readback.rs)
+В [измерителе](../../crates/runtime/gpu/examples/viewport_cells_readback.rs)
 используются часы CPU `Instant`. Каждый следующий кадр начинается после
 полного чтения предыдущего. Инициализация, прогрев, проверка пикселей
 и вывод отчёта в выборку не входят. Для p50 и p95 берётся элемент с номером

@@ -5,10 +5,10 @@ Headless-ядро редактора генома Vitagene: единый ист�
 (completion, hover, diagnostics, formatter) и document/edit API.
 
 Решение и границы зафиксированы в
-[ADR-0015](../../docs/adr/0015-genome-editor-core-crates.md); контракт
-потребителей — в [`docs/13-debugger-contract.md`](../../docs/13-debugger-contract.md)
+[ADR-0015](../../../docs/adr/0015-genome-editor-core-crates.md); контракт
+потребителей — в [`docs/13-debugger-contract.md`](../../../docs/13-debugger-contract.md)
 (§13.10 и §13.14), архитектурные границы — в
-[`docs/02-architecture.md`](../../docs/02-architecture.md) (§2.5.1).
+[`docs/02-architecture.md`](../../../docs/02-architecture.md) (§2.5.1).
 
 ## Границы
 
@@ -29,7 +29,7 @@ Headless-ядро редактора генома Vitagene: единый ист�
 ## Зависимость от ISA и ассемблера
 
 Нормативная таблица ISA и синтаксис ассемблера живут в
-`crates/vitagene-genome` (`isa.rs`, `asm.rs`, `asm/parser.rs`,
+`crates/sim/genome` (`isa.rs`, `asm.rs`, `asm/parser.rs`,
 `descriptor.rs`), а не здесь. Editor core строит токенизацию/CST/диагностики
 и подсказки поверх этих публичных API и общих `InstructionDescriptor`, не
 заводя собственную таблицу opcode и второй ассемблер. На этапе VIT-123

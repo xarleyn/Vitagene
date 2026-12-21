@@ -50,5 +50,5 @@
 - DTO `LineageRecordV1`/протокольные схемы v2 — вне этого крейта (отдельный
   слой `vitagene-protocol`).
 
-Спецификация: [docs/07-evolution-analytics.md](../../docs/07-evolution-analytics.md),
-[docs/persistence-spec.md](../../docs/persistence-spec.md).
+Спецификация: [docs/07-evolution-analytics.md](../../../docs/07-evolution-analytics.md),
+[docs/persistence-spec.md](../../../docs/persistence-spec.md).

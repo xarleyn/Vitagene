@@ -156,7 +156,7 @@
 - Формат — VGEN v1 (`magic "VGEN"`, `format_version = 1`, `isa_version = 1`; до 256 генов, 4096 инструкций, 1024 константы; имя гена 1..32 ASCII; ≤4 условий промотора; `expression_cost ≥ 0`). Ссылка — `GenomeRefV1 { isa_version, digest }`, где `digest = BLAKE3("VGEG1" || isa_version || bytes)`; `GenomeId` — handle интернированного хранилища и **не** равен hash.
 - Имена генов в VGEN v1 не уникальны, стабильных gene ID нет. Сопоставление генов при сравнении/редактировании — предполагаемое (по позиции/содержимому), если нет записи мутации; UI не выдаёт предположение за доказанное.
 - Представления: Assembly (синтаксис ассемблера `vitagene-genome`), Raw words (32-битные слова), Bit view (поля `opcode/rd/ra/rb/imm14`). Неизвестный opcode показывается как raw-слово с предупреждением, не подменяется.
-- Источник истины ISA — `crates/vitagene-genome/src/isa.rs`; UI использует общий `InstructionDescriptor` из ядра (будущий API), а не собственную таблицу.
+- Источник истины ISA — `crates/sim/genome/src/isa.rs`; UI использует общий `InstructionDescriptor` из ядра (будущий API), а не собственную таблицу.
 - Черновик: FSM с `draft_id` и монотонным `revision`; правки создают новый черновик, исходный геном неизменяем. Ответ валидации для старого `revision` отклоняется; `Apply` недоступен, пока текущий `revision` не валиден.
 - Различать структурные ошибки/предупреждения (формат, лимиты, декодирование, операнды, переходы, промотор) и runtime-fault (`FaultKind`). Невалидный черновик не отправляется в мир.
 - Apply — неизменяемый workflow: черновик ≠ интервенция; по умолчанию checkpoint + новая ветка до применения и checkpoint `UserIntervention` после; проверяются предусловия (актуальность `revision`, состояние мира). Ошибка оставляет ветку неизменной. `SelectionOrigin` (`Evolved`, `UserDirected`, `ScenarioDirected`, `Mixed`, `Unassessed`) — черновик перечня, в wire v1 ещё не входит. Команды `InjectGenome`/`EditGenome`/`EditEnvironment`/`ReplaceGenome` в v1 только зарезервированы (бэклог).
@@ -217,8 +217,8 @@
 ## 13.14. Editor core и крейты редактора (VIT-123, ADR-0015)
 
 - Логика редактора генома разделена на headless-ядро
-  `vitagene-genome-editor` (`crates/vitagene-genome-editor`) и GPUI-слой
-  представления `vitagene-ui-editor` (`crates/vitagene-ui-editor`). Решение,
+  `vitagene-genome-editor` (`crates/sim/genome-editor`) и GPUI-слой
+  представления `vitagene-ui-editor` (`crates/ui/editor`). Решение,
   границы и план миграции — в
   [ADR-0015](adr/0015-genome-editor-core-crates.md).
 - `vitagene-genome-editor` — единственный источник истины для синтаксиса/CST

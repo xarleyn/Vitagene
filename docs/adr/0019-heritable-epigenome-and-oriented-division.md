@@ -190,17 +190,17 @@ ISA v1 не меняется: ни один opcode, кодирование, ст
 
 ## Проверки
 
-- `crates/vitagene-genevm/tests/epigenome_inheritance.rs` — режимы
+- `crates/sim/genevm/tests/epigenome_inheritance.rs` — режимы
   наследования, `prepare_for`, комплементарность асимметричных масок.
-- `crates/vitagene-morphogenesis/tests/morphogenesis.rs` — полярность/курс,
+- `crates/sim/morphogenesis/tests/morphogenesis.rs` — полярность/курс,
   направление по градиенту, `preferred_direction`.
-- `crates/vitagene-cell/tests/unit/tests.rs` — доли энергии/материи,
+- `crates/sim/cell/tests/unit/tests.rs` — доли энергии/материи,
   legacy- split, границы.
-- `crates/vitagene-scheduler/tests/unit/vit_110_tests.rs` — дифференцировка
+- `crates/runtime/scheduler/tests/unit/vit_110_tests.rs` — дифференцировка
   в градиенте и после его снятия, наследование меток/полярности,
   asymmetric-маски, цепочка >=4 вдоль курса (тор/стены/неперекрытие),
   стоимость в heat/audit, snapshot v2/restore/replay, legacy-совместимость.
-- `crates/vitagene-protocol/tests/unit/snapshot_v2.rs` — additive extension
+- `crates/runtime/protocol/tests/unit/snapshot_v2.rs` — additive extension
   v7/v8, legacy prefix и roundtrip.
 - Общие `proptest_invariants` (VIT-100) и тесты VIT-107..114 остаются
   зелёными.

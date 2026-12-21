@@ -72,7 +72,9 @@ scenario в таком порядке:
 3. каталоги рядом с исполняемым файлом и корнем установки:
    `<exe-dir>`, `<exe-dir>/assets`, `<exe-dir>/..`, `<exe-dir>/../assets`,
    `<exe-dir>/../share/vitagene` (и `<root>/assets` для каждого корня);
-4. встроенные reference-ассеты: геномы G0/G1/G2 и весь набор
+4. каталог `assets/` в исходном проекте при запуске из корня или из `target/debug`
+   и `target/release` (корень определяется по `Cargo.toml` и `rust-toolchain.toml`).
+5. встроенные геномы G0/G1/G2 и весь набор
    `genomes/reference/*.asm`, а также базовые сценарии `scenarios/*.json`.
 
 Явный `--genome`/`--scenario` с относительным путём сначала проверяется от
@@ -149,11 +151,11 @@ cargo run -p vitagene-headless -- --seed 42 --ticks 120 --cells 8
 cargo run -q -p vitagene-headless -- --seed 42 --ticks 120 --cells 8
 
 # Сценарий Genesis (JSON) и сценарий голодания в темноте (8 смертей, аудит закрыт)
-cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.json
-cargo run -q -p vitagene-headless -- --scenario scenarios/dark_starvation.json
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/genesis_phototroph.json
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/dark_starvation.json
 
 # Свой геном / мир
-cargo run -q -p vitagene-headless -- --genome genomes/reference/g0_phototroph.asm \
+cargo run -q -p vitagene-headless -- --genome assets/genomes/reference/g0_phototroph.asm \
   --seed 7 --ticks 60 --cells 4 --width 24 --height 24 --summary-every 20
 
 # Замер пропускной способности (release обязателен для честных чисел)
@@ -162,9 +164,9 @@ cargo build --release -p vitagene-headless
 ./target/release/vitagene-headless --bench --cells 10000 --ticks 30
 
 # Semantic LOD v0 (read-only JSON финального тика; stdout или --lod-out)
-cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.json \
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/genesis_phototroph.json \
   --summary-every 0 --lod-level 0 --lod-out -
-cargo run -q -p vitagene-headless -- --scenario scenarios/dark_starvation.json \
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/dark_starvation.json \
   --summary-every 0 --lod-level 2 --lod-limit 4 --lod-out dark_l2.json
 
 # Hash-check файлы и сравнение (first_mismatching_check)
@@ -179,10 +181,10 @@ cargo run -q -p vitagene-headless -- --compare-hash-files checks-a.json tampered
 
 ## Как увидеть расход кислорода ночью
 
-Из корня репозитория запустите две смены дня и ночи в [Дышащей Лагуне](../../scenarios/breathing_lagoon.json).
+Из корня репозитория запустите две смены дня и ночи в [Дышащей Лагуне](../../assets/scenarios/breathing_lagoon.json).
 
 ```sh
-cargo run --release -p vitagene-headless -- --scenario scenarios/breathing_lagoon.json --ticks 600 --summary-every 60 --gas-region 24,28
+cargo run --release -p vitagene-headless -- --scenario assets/scenarios/breathing_lagoon.json --ticks 600 --summary-every 60 --gas-region 24,28
 ```
 
 Для правил 4 строка `gas: scope=world` даёт запасы O₂, CO₂ и детрита
@@ -204,11 +206,11 @@ cargo run --release -p vitagene-headless -- --scenario scenarios/breathing_lagoo
 `toxins_raw` показывает остаток X в воде на конец интервала.
 `detoxified_raw` даёт количество X, превращённое в N внутри клеток
 за интервал, включая X, который клетка могла произвести сама.
-В [Лазурной Бухте](../../scenarios/filter_bay.json) можно сравнить
+В [Лазурной Бухте](../../assets/scenarios/filter_bay.json) можно сравнить
 пятно с центром в ячейке 11,11 и весь мир.
 
 ```sh
-cargo run --release -p vitagene-headless -- --scenario scenarios/filter_bay.json --ticks 300 --summary-every 60 --gas-region 11,11
+cargo run --release -p vitagene-headless -- --scenario assets/scenarios/filter_bay.json --ticks 300 --summary-every 60 --gas-region 11,11
 ```
 
 `shortages` считает отказы из-за нехватки O₂. Последние участники
@@ -298,7 +300,7 @@ cargo run --release -p vitagene-headless -- --scenario scenarios/filter_bay.json
 `--report-json` не поддерживается вместе с `--bench`.
 
 ```sh
-cargo run -q -p vitagene-headless -- --scenario scenarios/genesis_phototroph.json \
+cargo run -q -p vitagene-headless -- --scenario assets/scenarios/genesis_phototroph.json \
   --report-json out/genesis.json --no-timing
 ```
 

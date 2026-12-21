@@ -14,7 +14,7 @@
   ассемблера — `MUTATOR FIDELITY <q16.16> CROSSOVER <u16> WEIGHTS <9 × u16>`.
 - ISA v1: 32-битные инструкции, 16 регистров, 14-битное поле `imm14`
   (знаковое или беззнаковое в зависимости от opcode). В таблице
-  [`docs/04-cell-and-genevm.md`](../../docs/04-cell-and-genevm.md) перечислены
+  [`docs/04-cell-and-genevm.md`](../../../docs/04-cell-and-genevm.md) перечислены
   45 именованных инструкций; реализованы все 45.
 - Content-addressed интернирование (`GenomeStore`) по BLAKE3 (256 бит),
   дедупликация, экспорт/импорт снапшотов с сохранением `GenomeId`.
@@ -133,7 +133,7 @@ NONCODING PHN1 [WARM <q16.16>] [COOL <q16.16>] [DARK <q16.16>]
 - Для любого валидного генома `assemble(&disassemble(&g))` даёт
   байт-идентичный канонический VGEN.
 
-Эталонные геномы `genomes/reference/*.asm` несут демонстрационные кассеты
+Эталонные геномы `assets/genomes/reference/*.asm` несут демонстрационные кассеты
 (VIT-85; визуальное различие линий, не правило геймплея; `noncoding` не
 исполняется GeneVM и в косметическом контракте VIT-82/85 не меняет
 поведение):
@@ -164,5 +164,5 @@ NONCODING PHN1 [WARM <q16.16>] [COOL <q16.16>] [DARK <q16.16>]
 - Мутатор не паникует и возвращает валидный геном в допустимых пределах.
 - Нет `unsafe` и плавающей точки в авторитетных данных.
 
-Спецификация: [docs/04-cell-and-genevm.md](../../docs/04-cell-and-genevm.md),
-[ADR-0003](../../docs/adr/0003-content-addressed-genomes-and-genevm.md).
+Спецификация: [docs/04-cell-and-genevm.md](../../../docs/04-cell-and-genevm.md),
+[ADR-0003](../../../docs/adr/0003-content-addressed-genomes-and-genevm.md).

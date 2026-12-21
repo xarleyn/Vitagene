@@ -51,5 +51,5 @@
 - Точный откат к произвольному тику — только при полном совместимом журнале.
 - Хранение журнала/CAS и протокольные DTO — вне этого крейта.
 
-Спецификация: [docs/persistence-spec.md](../../docs/persistence-spec.md) (раздел 10),
-[docs/07-evolution-analytics.md](../../docs/07-evolution-analytics.md).
+Спецификация: [docs/persistence-spec.md](../../../docs/persistence-spec.md) (раздел 10),
+[docs/07-evolution-analytics.md](../../../docs/07-evolution-analytics.md).

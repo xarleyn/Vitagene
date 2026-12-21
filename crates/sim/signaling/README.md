@@ -16,4 +16,4 @@
   определяются генами, связями и параметрами мембраны.
 - Не исполняет GeneVM; готовит входы для восприятия и эффекторов.
 
-Спецификация: [docs/05-multicellularity-and-intelligence.md](../../docs/05-multicellularity-and-intelligence.md).
+Спецификация: [docs/05-multicellularity-and-intelligence.md](../../../docs/05-multicellularity-and-intelligence.md).

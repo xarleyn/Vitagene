@@ -9,7 +9,7 @@
   [08-roadmap-and-quality.md](../08-roadmap-and-quality.md),
   [12-big-research-decisions.md](../12-big-research-decisions.md),
   [16-game-modes-and-scenarios.md](../16-game-modes-and-scenarios.md),
-  [scenarios/README.md](../../scenarios/README.md),
+  [assets/scenarios/README.md](../../assets/scenarios/README.md),
   [apps/headless/README.md](../../apps/headless/README.md).
 
 Два запуска `s1_light_gradient.json` на 1 500 тиков с зерном 1000 дали одинаковый вывод и хеш состояния.
@@ -41,18 +41,18 @@ JSON-сценарий (`ScenarioFile` в `apps/headless/src/main.rs`, `deny_unkn
 
 | Параметр | Где зашит | Значение |
 | --- | --- | --- |
-| Стартовая энергия клетки | `crates/vitagene-cell/src/config.rs` (`CellConfig::default`) | `512u` (`initial_energy_raw: u_raw(512)`) |
+| Стартовая энергия клетки | `crates/sim/cell/src/config.rs` (`CellConfig::default`) | `512u` (`initial_energy_raw: u_raw(512)`) |
 | Минимум энергии для репликации | там же | `1536u` (`replication_min_energy_raw: u_raw(1536)`) |
 | Минимум энергии дочерней клетки | там же | `256u` (`min_daughter_energy_raw: u_raw(256)`) |
 | Базовая поддержка | там же | `1u` на базовый тик (60 Гц) |
 | Копирование генома / деление | там же | `64u + 1u·L`, длительность `2·ceil(L/12)` базовых тиков, деление `64u` |
-| Стоимости VM, активация гена, fault | `crates/vitagene-genevm/src/config.rs` (`VmConfig::default`, `default_opcode_cost_u`) | активация `1u`; простые `1u`, `LOAD/STORE/SENSE/CONVERT/SYNTHESIZE/REPLICATE/DIVIDE/SILENCE` и др. `2u`, `DIV/GRADIENT/DIGEST/PUNCTURE/EXCHANGE/INTEGRATE` `3u`, `SCAN` `4u` |
+| Стоимости VM, активация гена, fault | `crates/sim/genevm/src/config.rs` (`VmConfig::default`, `default_opcode_cost_u`) | активация `1u`; простые `1u`, `LOAD/STORE/SENSE/CONVERT/SYNTHESIZE/REPLICATE/DIVIDE/SILENCE` и др. `2u`, `DIV/GRADIENT/DIGEST/PUNCTURE/EXCHANGE/INTEGRATE` `3u`, `SCAN` `4u` |
 | Химия полей, ёмкости метаболизма, физика | `SimConfig::default()` / `MetabolismConfig::default()` | фиксированы в `SimConfig::default()` |
 
 Сценарий с попыткой передать `cell`/`vm`/`metabolism` будет отклонён
 `deny_unknown_fields`; CLI-флагов для этих параметров нет. Смешанная популяция
 из двух геномов тоже не поддерживается: CLI грузит один `--genome`, а сценарий
-задаёт один `genome` (см. [scenarios/README.md](../../scenarios/README.md),
+задаёт один `genome` (см. [assets/scenarios/README.md](../../assets/scenarios/README.md),
 раздел S1). Поэтому:
 
 - серии «G0+G1» выполнены как отдельные прогоны G0 и G1 на одинаковых
@@ -80,17 +80,17 @@ LOD-срезы, повторы детерминизма). Параллельно
 ```sh
 B=./target/release/vitagene-headless.exe
 for s in 1000 1001 1002 1003 1004 1005 1006 1007; do
-  $B --scenario scenarios/s1_light_gradient.json      --seed $s --ticks 2000 --summary-every 1
-  $B --scenario scenarios/s1_light_gradient_g1.json   --seed $s --ticks 2000 --summary-every 1
-  $B --scenario scenarios/s2_patchy_nutrients.json    --seed $((s+1000)) --ticks 2000 --summary-every 1
-  $B --scenario scenarios/s2_uniform_control.json     --seed $((s+1000)) --ticks 2000 --summary-every 1
-  $B --scenario scenarios/s3_periodic_stress.json     --seed $((s+2000)) --ticks 2000 --summary-every 1
+  $B --scenario assets/scenarios/s1_light_gradient.json      --seed $s --ticks 2000 --summary-every 1
+  $B --scenario assets/scenarios/s1_light_gradient_g1.json   --seed $s --ticks 2000 --summary-every 1
+  $B --scenario assets/scenarios/s2_patchy_nutrients.json    --seed $((s+1000)) --ticks 2000 --summary-every 1
+  $B --scenario assets/scenarios/s2_uniform_control.json     --seed $((s+1000)) --ticks 2000 --summary-every 1
+  $B --scenario assets/scenarios/s3_periodic_stress.json     --seed $((s+2000)) --ticks 2000 --summary-every 1
 done
 # полный запланированный горизонт (одиночные подтверждения)
-$B --scenario scenarios/s1_light_gradient.json    --seed 1000 --ticks 36000 --summary-every 0
-$B --scenario scenarios/s1_light_gradient_g1.json --seed 1000 --ticks 36000 --summary-every 0
-$B --scenario scenarios/s2_uniform_control.json   --seed 2000 --ticks 36000 --summary-every 0
-$B --scenario scenarios/s2_patchy_nutrients.json  --seed 2000 --ticks 36000 --summary-every 0
+$B --scenario assets/scenarios/s1_light_gradient.json    --seed 1000 --ticks 36000 --summary-every 0
+$B --scenario assets/scenarios/s1_light_gradient_g1.json --seed 1000 --ticks 36000 --summary-every 0
+$B --scenario assets/scenarios/s2_uniform_control.json   --seed 2000 --ticks 36000 --summary-every 0
+$B --scenario assets/scenarios/s2_patchy_nutrients.json  --seed 2000 --ticks 36000 --summary-every 0
 ```
 
 Для малого мира (32×32, 8 основателей, 2000 тиков, seed 42..49) временный
@@ -116,7 +116,7 @@ $B --scenario scenarios/s2_patchy_nutrients.json  --seed 2000 --ticks 36000 --su
 temp, в репозиторий не попадали). Сценарий мутаций S1 — копия
 `s1_light_gradient.json` с `mutation_enabled: true`, `mutation_rate_ppm: 100000`
 и абсолютным путём к G0. LOD-срезы:
-`$B --scenario scenarios/genesis_phototroph.json --seed 42 --ticks 101 --summary-every 0 --lod-level 2 --lod-limit 20 --lod-out <json>`
+`$B --scenario assets/scenarios/genesis_phototroph.json --seed 42 --ticks 101 --summary-every 0 --lod-level 2 --lod-limit 20 --lod-out <json>`
 и `--ticks 0 --lod-level 3 --lod-cell 1` для S1.
 
 ## 3. Planned-серии S1–S3 и G1 (512×512, 256 основателей)
@@ -373,8 +373,8 @@ balanced=true.
 
 | Конфигурация / условие | Первый `balanced=false` | Значение на первом тике | Динамика остатка | Воспроизведение |
 | --- | ---: | ---: | --- | --- |
-| `s2_patchy_nutrients`, 512×512, seed 2000 | тик 1974 (`live=75`, `deaths=345`) | `energy_residual_raw = -1` | тик 1975 `-4`; финал 2000/3000/36000 `-4`; вымирание 2584 | `$B --scenario scenarios/s2_patchy_nutrients.json --seed 2000 --ticks 3000 --summary-every 1` |
-| `s3_periodic_stress`, 512×512, seed 3000 | тик 2032 (`live=1385`, `deaths=1803`) | `-48` | тик 2033 `-70`; финал 2100 `-71`; финал 4000 `-728` | `$B --scenario scenarios/s3_periodic_stress.json --seed 3000 --ticks 2100 --summary-every 0` |
+| `s2_patchy_nutrients`, 512×512, seed 2000 | тик 1974 (`live=75`, `deaths=345`) | `energy_residual_raw = -1` | тик 1975 `-4`; финал 2000/3000/36000 `-4`; вымирание 2584 | `$B --scenario assets/scenarios/s2_patchy_nutrients.json --seed 2000 --ticks 3000 --summary-every 1` |
+| `s3_periodic_stress`, 512×512, seed 3000 | тик 2032 (`live=1385`, `deaths=1803`) | `-48` | тик 2033 `-70`; финал 2100 `-71`; финал 4000 `-728` | `$B --scenario assets/scenarios/s3_periodic_stress.json --seed 3000 --ticks 2100 --summary-every 0` |
 | `small_prom512`, 32×32, G0 с промотором 512u, seed 42 | тик 2143 (`live=138`, `deaths=302`) | `-1` | 3000 `-25`; 4000 и 10000 `-48`; exit 1 | `$B --scenario <temp scn_small_prom512.json> --seed 42 --ticks 4000 --summary-every 1` |
 
 Во всех трёх случаях `matter_residual_raw=0`, а невязка энергии мала по
@@ -479,7 +479,7 @@ balanced=true.
 ### 8.2. Световой аккумулятор
 
 - Если политика «избыток теряется» сохраняется — задокументировать
-  эффективную скорость `1/ceil(1/I)` в `scenarios/README.md` и использовать в
+  эффективную скорость `1/ceil(1/I)` в `assets/scenarios/README.md` и использовать в
   сценариях уровни-делители (`0.1, 0.25, 0.5, 1.0`) либо явно указывать, что
   `0.6/0.75` эквивалентны `0.5`. Для G1 это означает, что градиент S1
   бессмыслен без хотя бы узкой зоны `I=1.0`.
@@ -525,25 +525,25 @@ cargo build --release -p vitagene-headless
 B=./target/release/vitagene-headless.exe
 
 # Контроль README
-$B --scenario scenarios/genesis_phototroph.json --seed 42 --ticks 120 --summary-every 0
-$B --scenario scenarios/dark_starvation.json    --seed 7  --ticks 140 --summary-every 0
+$B --scenario assets/scenarios/genesis_phototroph.json --seed 42 --ticks 120 --summary-every 0
+$B --scenario assets/scenarios/dark_starvation.json    --seed 7  --ticks 140 --summary-every 0
 
 # S1–S3 на 2000 тиков (пример seed 1000/2000/3000)
-$B --scenario scenarios/s1_light_gradient.json      --seed 1000 --ticks 2000 --summary-every 1
-$B --scenario scenarios/s1_light_gradient_g1.json   --seed 1000 --ticks 2000 --summary-every 1
-$B --scenario scenarios/s2_patchy_nutrients.json    --seed 2000 --ticks 2000 --summary-every 1
-$B --scenario scenarios/s2_uniform_control.json     --seed 2000 --ticks 2000 --summary-every 1
-$B --scenario scenarios/s3_periodic_stress.json     --seed 3000 --ticks 2000 --summary-every 1
+$B --scenario assets/scenarios/s1_light_gradient.json      --seed 1000 --ticks 2000 --summary-every 1
+$B --scenario assets/scenarios/s1_light_gradient_g1.json   --seed 1000 --ticks 2000 --summary-every 1
+$B --scenario assets/scenarios/s2_patchy_nutrients.json    --seed 2000 --ticks 2000 --summary-every 1
+$B --scenario assets/scenarios/s2_uniform_control.json     --seed 2000 --ticks 2000 --summary-every 1
+$B --scenario assets/scenarios/s3_periodic_stress.json     --seed 3000 --ticks 2000 --summary-every 1
 
 # Нарушение аудита S2 (первый balanced=false на 1974)
-$B --scenario scenarios/s2_patchy_nutrients.json --seed 2000 --ticks 3000 --summary-every 1 | grep -m1 balanced=false
+$B --scenario assets/scenarios/s2_patchy_nutrients.json --seed 2000 --ticks 3000 --summary-every 1 | grep -m1 balanced=false
 
 # Нарушение аудита S3 (первый balanced=false на 2032)
-$B --scenario scenarios/s3_periodic_stress.json --seed 3000 --ticks 2100 --summary-every 1 | grep -m1 balanced=false
+$B --scenario assets/scenarios/s3_periodic_stress.json --seed 3000 --ticks 2100 --summary-every 1 | grep -m1 balanced=false
 
 # LOD: позиции основателей S1 и энергия дочерей genesis на тике 101
-$B --scenario scenarios/s1_light_gradient.json --seed 1000 --ticks 0 --summary-every 0 \
+$B --scenario assets/scenarios/s1_light_gradient.json --seed 1000 --ticks 0 --summary-every 0 \
    --lod-level 2 --lod-limit 5 --lod-out -
-$B --scenario scenarios/genesis_phototroph.json --seed 42 --ticks 101 --summary-every 0 \
+$B --scenario assets/scenarios/genesis_phototroph.json --seed 42 --ticks 101 --summary-every 0 \
    --lod-level 2 --lod-limit 20 --lod-out -
 ```

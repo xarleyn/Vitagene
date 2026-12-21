@@ -59,23 +59,23 @@
 
 Проверены:
 
-- [crates/vitagene-signaling/src/lib.rs](../../crates/vitagene-signaling/src/lib.rs)
-  и [transmission.rs](../../crates/vitagene-signaling/src/transmission.rs);
-- [crates/vitagene-scheduler/src/sim.rs](../../crates/vitagene-scheduler/src/sim.rs),
-  [sim/actions.rs](../../crates/vitagene-scheduler/src/sim/actions.rs),
-  [surface.rs](../../crates/vitagene-scheduler/src/surface.rs),
-  [sim/surface.rs](../../crates/vitagene-scheduler/src/sim/surface.rs);
-- [crates/vitagene-genevm/src/inputs.rs](../../crates/vitagene-genevm/src/inputs.rs),
-  [crates/vitagene-genevm/src/state.rs](../../crates/vitagene-genevm/src/state.rs),
-  [crates/vitagene-genome/src/isa.rs](../../crates/vitagene-genome/src/isa.rs);
-- [crates/vitagene-world/src/field.rs](../../crates/vitagene-world/src/field.rs),
-  [config.rs](../../crates/vitagene-scheduler/src/config.rs),
-  [audit.rs](../../crates/vitagene-scheduler/src/audit.rs),
-  [hash.rs](../../crates/vitagene-scheduler/src/hash.rs);
-- [crates/vitagene-protocol/src/snapshot_v2/config.rs](../../crates/vitagene-protocol/src/snapshot_v2/config.rs),
-  [cells.rs](../../crates/vitagene-protocol/src/snapshot_v2/cells.rs);
-- [crates/vitagene-scheduler/tests/unit/signaling_tests.rs](../../crates/vitagene-scheduler/tests/unit/signaling_tests.rs);
-- референсные геномы [g10_stalker.asm](../../genomes/reference/g10_stalker.asm)
+- [crates/sim/signaling/src/lib.rs](../../crates/sim/signaling/src/lib.rs)
+  и [transmission.rs](../../crates/sim/signaling/src/transmission.rs);
+- [crates/runtime/scheduler/src/sim.rs](../../crates/runtime/scheduler/src/sim.rs),
+  [sim/actions.rs](../../crates/runtime/scheduler/src/sim/actions.rs),
+  [surface.rs](../../crates/runtime/scheduler/src/surface.rs),
+  [sim/surface.rs](../../crates/runtime/scheduler/src/sim/surface.rs);
+- [crates/sim/genevm/src/inputs.rs](../../crates/sim/genevm/src/inputs.rs),
+  [crates/sim/genevm/src/state.rs](../../crates/sim/genevm/src/state.rs),
+  [crates/sim/genome/src/isa.rs](../../crates/sim/genome/src/isa.rs);
+- [crates/sim/world/src/field.rs](../../crates/sim/world/src/field.rs),
+  [config.rs](../../crates/runtime/scheduler/src/config.rs),
+  [audit.rs](../../crates/runtime/scheduler/src/audit.rs),
+  [hash.rs](../../crates/runtime/scheduler/src/hash.rs);
+- [crates/runtime/protocol/src/snapshot_v2/config.rs](../../crates/runtime/protocol/src/snapshot_v2/config.rs),
+  [cells.rs](../../crates/runtime/protocol/src/snapshot_v2/cells.rs);
+- [crates/runtime/scheduler/tests/unit/signaling_tests.rs](../../crates/runtime/scheduler/tests/unit/signaling_tests.rs);
+- референсные геномы [g10_stalker.asm](../../assets/genomes/reference/g10_stalker.asm)
   и другие (`g11_ambush`, `g12_lancer`, `g14_tide`, `g5_skittish`); `EMIT`,
   `RECEIVE`, `SIGNAL`, `PHEROMONE`, `KIN` в них не используются.
 
@@ -574,11 +574,11 @@ END
 
 - **Что уже можно наблюдать:** публичные `Simulation::surface_markers`,
   `surface_identity_hash`, `surface_similarity_q16`
-  ([sim/surface.rs](../../crates/vitagene-scheduler/src/sim/surface.rs));
+  ([sim/surface.rs](../../crates/runtime/scheduler/src/sim/surface.rs));
   `SenseInputs` (`channels`, `scan`, `received_signals[16]`) для отладчика;
   счётчики `emits`, `receives`, `emit_energy_spent_raw`,
   `surface_compatibility_rejections`, `immune_rejections` и др. в
-  [audit.rs](../../crates/vitagene-scheduler/src/audit.rs); снимки v2 уже
+  [audit.rs](../../crates/runtime/scheduler/src/audit.rs); снимки v2 уже
   хранят конфиг/слои сигналов.
 - **Предложение (не сейчас):** после VIT-157/159 добавить аддитивные
   read-only поля/DTO (например, расширение cell-details/новый запрос) с

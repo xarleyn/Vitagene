@@ -608,9 +608,9 @@ vitagene-headless replay --journal FILE [--checkpoint REPO[#ID]] [--ticks N] [--
   `--world`; import по умолчанию pinned, `--unpinned --expires-at-tick N`
   участвует в `research prune`. `compare` возвращает exit code `1` при явном
   `Incomparable` или ошибке проверки. Тесты:
-  `crates/vitagene-protocol/tests/leaderboard_archive.rs`,
-  `crates/vitagene-analytics/tests/leaderboard_archive.rs`,
-  `crates/vitagene-persistence/tests/leaderboard_archive.rs`,
+  `crates/runtime/protocol/tests/leaderboard_archive.rs`,
+  `crates/runtime/analytics/tests/leaderboard_archive.rs`,
+  `crates/runtime/persistence/tests/leaderboard_archive.rs`,
   `apps/headless/tests/leaderboard.rs`.
 
 ### Diff/compare checkpoint-ов и веток (VIT-106)

@@ -37,10 +37,10 @@ UI-код распределён между `apps/desktop` и UI-крейтам�
 
 ### 1. Крейт и границы зависимостей
 
-Создаётся библиотечный UI-крейт `crates/vitagene-ui-kit` (package
+Создаётся библиотечный UI-крейт `crates/ui/kit` (package
 `vitagene-ui-kit`, lib `vitagene_ui_kit`) внутри существующего Cargo workspace
-(`members = ["crates/*", ...]`). Крейт имеет префикс `vitagene-ui-*`, поэтому
-ему разрешён `gpui` согласно `AGENTS.md`.
+в группе `crates/ui/*` по [ADR-0028](0028-workspace-domain-layout.md).
+Крейт может использовать `gpui` согласно `AGENTS.md`.
 
 Разрешённое направление зависимостей:
 
@@ -58,7 +58,7 @@ UI-код распределён между `apps/desktop` и UI-крейтам�
 ### 2. Владение токенами и темой
 
 - Единственный источник истины для design tokens v0 — `docs/06-interface-gpui.md`
-  §6.6; `crates/vitagene-ui-kit` предоставляет их потребителям как общий
+  §6.6; `crates/ui/kit` предоставляет их потребителям как общий
   `Theme`. Новая палитра в крейте не создаётся.
 - `Theme` реализует `gpui::Global` и инициализируется вызовом
   `vitagene_ui_kit::init(cx)`. Потребители читают семантические токены темы, а
@@ -138,7 +138,7 @@ UI-код распределён между `apps/desktop` и UI-крейтам�
 Миграция выполняется инкрементально: сначала токены, затем примитивы и
 виджеты, затем потребители.
 
-1. **Phase 1 — scaffold + Theme.** Создать `crates/vitagene-ui-kit` (package
+1. **Phase 1 — scaffold + Theme.** Создать `crates/ui/kit` (package
    `vitagene-ui-kit`, lib `vitagene_ui_kit`) с `#![forbid(unsafe_code)]`,
    зависимостью только от `gpui` 0.3.0, `Theme` на `gpui::Global`,
    `vitagene_ui_kit::init(cx)` и design tokens v0 из `docs/06` §6.6.

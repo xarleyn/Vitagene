@@ -8,8 +8,8 @@ permissions:
   - { action: skill, resource: "vitagene-watch", effect: allow }
   - { action: skill, resource: "vitagene-trials", effect: allow }
   - { action: read, resource: "docs/**", effect: allow }
-  - { action: read, resource: "scenarios/**", effect: allow }
-  - { action: read, resource: "genomes/reference/**", effect: allow }
+  - { action: read, resource: "assets/scenarios/**", effect: allow }
+  - { action: read, resource: "assets/genomes/reference/**", effect: allow }
   - { action: read, resource: "out/biologist/*.json", effect: allow }
   - { action: vitagene_get_*, resource: "*", effect: allow }
   - { action: vitagene_disassemble_genome, resource: "*", effect: allow }

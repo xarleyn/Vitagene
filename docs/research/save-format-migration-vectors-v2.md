@@ -29,19 +29,19 @@
   [parallel-determinism-design.md](parallel-determinism-design.md),
   [agent-budget-quota-policy.md](agent-budget-quota-policy.md).
 - **Проверяемый срез кода:**
-  [`vitagene-protocol/src/registry.rs`](../../crates/vitagene-protocol/src/registry.rs),
-  [`manifest.rs`](../../crates/vitagene-protocol/src/manifest.rs),
-  [`snapshot.rs`](../../crates/vitagene-protocol/src/snapshot.rs),
-  [`vgo.rs`](../../crates/vitagene-protocol/src/vgo.rs),
-  [`vgs.rs`](../../crates/vitagene-protocol/src/vgs.rs),
-  [`error.rs`](../../crates/vitagene-protocol/src/error.rs),
-  [`dto.rs`](../../crates/vitagene-protocol/src/dto.rs),
-  [`sim_v2.rs`](../../crates/vitagene-protocol/src/sim_v2.rs),
-  [`vitagene-persistence/src/cas.rs`](../../crates/vitagene-persistence/src/cas.rs),
-  [`repository.rs`](../../crates/vitagene-persistence/src/repository.rs),
-  [`catalog.rs`](../../crates/vitagene-persistence/src/catalog.rs),
-  [`vgs.rs`](../../crates/vitagene-persistence/src/vgs.rs),
-  [`error.rs`](../../crates/vitagene-persistence/src/error.rs).
+  [`vitagene-protocol/src/registry.rs`](../../crates/runtime/protocol/src/registry.rs),
+  [`manifest.rs`](../../crates/runtime/protocol/src/manifest.rs),
+  [`snapshot.rs`](../../crates/runtime/protocol/src/snapshot.rs),
+  [`vgo.rs`](../../crates/runtime/protocol/src/vgo.rs),
+  [`vgs.rs`](../../crates/runtime/protocol/src/vgs.rs),
+  [`error.rs`](../../crates/runtime/protocol/src/error.rs),
+  [`dto.rs`](../../crates/runtime/protocol/src/dto.rs),
+  [`sim_v2.rs`](../../crates/runtime/protocol/src/sim_v2.rs),
+  [`vitagene-persistence/src/cas.rs`](../../crates/runtime/persistence/src/cas.rs),
+  [`repository.rs`](../../crates/runtime/persistence/src/repository.rs),
+  [`catalog.rs`](../../crates/runtime/persistence/src/catalog.rs),
+  [`vgs.rs`](../../crates/runtime/persistence/src/vgs.rs),
+  [`error.rs`](../../crates/runtime/persistence/src/error.rs).
 
 ## 1. Цель, границы и что здесь нормативно
 
@@ -112,7 +112,7 @@
   Флаг `required`, причины, `parent_checkpoint_id`, `engine_build_id`,
   `ruleset_hash`, `generation_metrics`, `journal_cursor` и метаданные каталога
   (создание, имена, теги, **pin**) в `state_hash` не входят и меняться от них не
-  должны ([manifest.rs](../../crates/vitagene-protocol/src/manifest.rs)).
+  должны ([manifest.rs](../../crates/runtime/protocol/src/manifest.rs)).
 - `schema_version` секции входит в preimage `state_hash`: смена версии схемы при
   тех же логических значениях меняет и `state_hash` (это ключевой факт для
   векторов миграции).
@@ -134,7 +134,7 @@
 | Ситуация | Диагностика v1 |
 | --- | --- |
 | Неверный magic `.vgo` | `ProtocolError::InvalidMagic { expected, found }` |
-| `envelope_version != 1` | `ProtocolError::UnsupportedEnvelopeVersion(version)` (тест на `2` уже есть в [`vgo.rs`](../../crates/vitagene-protocol/src/vgo.rs)) |
+| `envelope_version != 1` | `ProtocolError::UnsupportedEnvelopeVersion(version)` (тест на `2` уже есть в [`vgo.rs`](../../crates/runtime/protocol/src/vgo.rs)) |
 | Неизвестный codec/flags/reserved `.vgo` | `UnsupportedCodec(u8)` / `UnsupportedFlags(u8)` / `NonZeroReserved(u32)` |
 | Неизвестный `ObjectKind` в заголовке `.vgo` | `ProtocolError::UnknownObjectKind(id)`; при чтении `.vgs` контейнера `decode_vgo_bytes` превращает это в `PersistenceError::CorruptObject { digest, reason }` с текстом про unknown kind |
 | Неизвестный kind в манифесте, `required=true` | `ProtocolError::UnknownRequiredSectionKind(kind)` при декодировании дескриптора/манифеста |
@@ -917,7 +917,7 @@
 - **VIT-23 (persistence P2–P4, импорт `.vgs`, миграции DTO).** Векторы
   `MIG-V2-00…10` задают приёмочные сценарии для будущего migration-слоя:
   DTO-миграции не входят в текущий крейт
-  [`vitagene-persistence/README.md`](../../crates/vitagene-persistence/README.md);
+  [`vitagene-persistence/README.md`](../../crates/runtime/persistence/README.md);
   при реализации нужны явные команды миграции, staging/атомарность, сохранение
   pins/тегов, запрет downgrade и typed-диагностика. Threat-model §VIT-23 уже
   требует проверок бюджета импорта и негативных сценариев — эти векторы
@@ -953,23 +953,23 @@
 
 | Файл | Что фиксирует |
 | --- | --- |
-| [fixture_checkpoint.vgs](../../crates/vitagene-persistence/tests/fixtures/fixture_checkpoint.vgs) | Полный v1 `.vgs`-контейнер: один корневой манифест, 17 объектов, совпадает с `fixture_manifest_v1()` |
-| [fixture_checkpoint.id](../../crates/vitagene-persistence/tests/fixtures/fixture_checkpoint.id) | `CheckpointId` этого контейнера |
-| [world_config_v1.vgo](../../crates/vitagene-persistence/tests/fixtures/world_config_v1.vgo) | `.vgo`-объект `WorldConfig` schema 1 |
-| [manifest_v1.bin](../../crates/vitagene-protocol/tests/fixtures/manifest_v1.bin) | Канонический payload `ManifestV1` |
-| [cell_page_v1.bin](../../crates/vitagene-protocol/tests/fixtures/cell_page_v1.bin) | Канонический payload `CellPageV1` |
-| [vgo_header_v1.bin](../../crates/vitagene-protocol/tests/fixtures/vgo_header_v1.bin) | 64-байтный заголовок `.vgo` v1 |
-| [world_config_v1.bin](../../crates/vitagene-protocol/tests/fixtures/world_config_v1.bin) | Канонический payload `WorldConfigV1` |
-| [rng_state_v1.bin](../../crates/vitagene-protocol/tests/fixtures/rng_state_v1.bin) | Канонический payload `RngStateV1` |
-| [scheduler_state_v1.bin](../../crates/vitagene-protocol/tests/fixtures/scheduler_state_v1.bin) | Канонический payload `SchedulerStateV1` |
-| [sim_frame_v1.bin](../../crates/vitagene-protocol/tests/fixtures/sim_frame_v1.bin), [sim_reply_restore_v1.bin](../../crates/vitagene-protocol/tests/fixtures/sim_reply_restore_v1.bin), [sim_request_step_v1.bin](../../crates/vitagene-protocol/tests/fixtures/sim_request_step_v1.bin) | Wire v1 golden-фикстуры |
-| [sim_v2_propose_inject_request.bin](../../crates/vitagene-protocol/tests/fixtures/sim_v2_propose_inject_request.bin), [sim_v2_approve_reply.bin](../../crates/vitagene-protocol/tests/fixtures/sim_v2_approve_reply.bin), [sim_v2_provenance_v1.bin](../../crates/vitagene-protocol/tests/fixtures/sim_v2_provenance_v1.bin) | Wire/provenance v2-extension golden-фикстуры (не checkpoint/`ObjectKind`) |
+| [fixture_checkpoint.vgs](../../crates/runtime/persistence/tests/fixtures/fixture_checkpoint.vgs) | Полный v1 `.vgs`-контейнер: один корневой манифест, 17 объектов, совпадает с `fixture_manifest_v1()` |
+| [fixture_checkpoint.id](../../crates/runtime/persistence/tests/fixtures/fixture_checkpoint.id) | `CheckpointId` этого контейнера |
+| [world_config_v1.vgo](../../crates/runtime/persistence/tests/fixtures/world_config_v1.vgo) | `.vgo`-объект `WorldConfig` schema 1 |
+| [manifest_v1.bin](../../crates/runtime/protocol/tests/fixtures/manifest_v1.bin) | Канонический payload `ManifestV1` |
+| [cell_page_v1.bin](../../crates/runtime/protocol/tests/fixtures/cell_page_v1.bin) | Канонический payload `CellPageV1` |
+| [vgo_header_v1.bin](../../crates/runtime/protocol/tests/fixtures/vgo_header_v1.bin) | 64-байтный заголовок `.vgo` v1 |
+| [world_config_v1.bin](../../crates/runtime/protocol/tests/fixtures/world_config_v1.bin) | Канонический payload `WorldConfigV1` |
+| [rng_state_v1.bin](../../crates/runtime/protocol/tests/fixtures/rng_state_v1.bin) | Канонический payload `RngStateV1` |
+| [scheduler_state_v1.bin](../../crates/runtime/protocol/tests/fixtures/scheduler_state_v1.bin) | Канонический payload `SchedulerStateV1` |
+| [sim_frame_v1.bin](../../crates/runtime/protocol/tests/fixtures/sim_frame_v1.bin), [sim_reply_restore_v1.bin](../../crates/runtime/protocol/tests/fixtures/sim_reply_restore_v1.bin), [sim_request_step_v1.bin](../../crates/runtime/protocol/tests/fixtures/sim_request_step_v1.bin) | Wire v1 golden-фикстуры |
+| [sim_v2_propose_inject_request.bin](../../crates/runtime/protocol/tests/fixtures/sim_v2_propose_inject_request.bin), [sim_v2_approve_reply.bin](../../crates/runtime/protocol/tests/fixtures/sim_v2_approve_reply.bin), [sim_v2_provenance_v1.bin](../../crates/runtime/protocol/tests/fixtures/sim_v2_provenance_v1.bin) | Wire/provenance v2-extension golden-фикстуры (не checkpoint/`ObjectKind`) |
 
-Опорные тесты и код: [`golden_fixtures.rs`](../../crates/vitagene-persistence/tests/golden_fixtures.rs),
-[`golden_and_fuzz.rs`](../../crates/vitagene-protocol/tests/golden_and_fuzz.rs),
-[`sim_v2_protocol.rs`](../../crates/vitagene-protocol/tests/sim_v2_protocol.rs),
-[`vitagene-persistence/README.md`](../../crates/vitagene-persistence/README.md),
-[`vitagene-protocol/README.md`](../../crates/vitagene-protocol/README.md).
+Опорные тесты и код: [`golden_fixtures.rs`](../../crates/runtime/persistence/tests/golden_fixtures.rs),
+[`golden_and_fuzz.rs`](../../crates/runtime/protocol/tests/golden_and_fuzz.rs),
+[`sim_v2_protocol.rs`](../../crates/runtime/protocol/tests/sim_v2_protocol.rs),
+[`vitagene-persistence/README.md`](../../crates/runtime/persistence/README.md),
+[`vitagene-protocol/README.md`](../../crates/runtime/protocol/README.md).
 
 Предлагаемые будущие фикстуры (описаны здесь, файлы **не созданы**): v2-варианты
 `cell_page_v2.bin`, `manifest_v2.bin`, `vgs_v2_large_age.vgs`,

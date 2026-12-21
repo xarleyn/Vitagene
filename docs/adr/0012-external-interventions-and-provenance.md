@@ -196,7 +196,7 @@ auth/`intervention_id`; `request_id`-идемпотентность ограни
 
 ### 5. Реализация протокола
 
-- Новый модуль `crates/vitagene-protocol/src/sim_v2.rs`, экспорт
+- Новый модуль `crates/runtime/protocol/src/sim_v2.rs`, экспорт
   `pub mod sim_v2`; v1-модуль `sim` не изменяется по layout/ID/поведению.
 - Реализованы: `SimV2Message`/`SimV2Request`/`SimV2Reply`, типы запросов
   `ProposeIntervention`/`ApproveProposal`/`ExecuteIntervention`, DTO

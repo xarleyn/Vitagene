@@ -25,4 +25,4 @@
 - Не зависит от UI/GPUI и способа рендеринга.
 - Производные индексы перестраиваются при restore и не сохраняются «как есть».
 
-Спецификация: [docs/03-world-chemistry-metabolism.md](../../docs/03-world-chemistry-metabolism.md).
+Спецификация: [docs/03-world-chemistry-metabolism.md](../../../docs/03-world-chemistry-metabolism.md).

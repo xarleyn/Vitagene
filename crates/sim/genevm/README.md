@@ -26,5 +26,5 @@
 - Топливо проверяется до каждой активации/инструкции; в долг VM не работает.
 - `#![forbid(unsafe_code)]`.
 
-Спецификация: [docs/04-cell-and-genevm.md](../../docs/04-cell-and-genevm.md),
-[ADR-0003](../../docs/adr/0003-content-addressed-genomes-and-genevm.md).
+Спецификация: [docs/04-cell-and-genevm.md](../../../docs/04-cell-and-genevm.md),
+[ADR-0003](../../../docs/adr/0003-content-addressed-genomes-and-genevm.md).

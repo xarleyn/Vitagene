@@ -36,7 +36,7 @@
 На 2026-12-19 в коде уже есть:
 
 - `Cell`: пулы `N/F/B/M/D/X`, `energy_raw`, `membrane_integrity_raw`, `damage_raw`,
-  `light_accumulator_raw`, жизненный цикл и резервы ([`cell.rs`](../../crates/vitagene-cell/src/cell.rs));
+  `light_accumulator_raw`, жизненный цикл и резервы ([`cell.rs`](../../crates/sim/cell/src/cell.rs));
 - экономика v1 из [ADR-0009](0009-economy-v1.md): `1u = 256 raw`, световой аккумулятор
   `a' = min(1, a + I)` на метаболическом тике 10 Гц, реакции как данные, `ABSORB`/`SYNTHESIZE`/
   `CONVERT`, `REPAIR` по `12u` за единицу повреждения, смерть с точным возвратом материи/тепла;

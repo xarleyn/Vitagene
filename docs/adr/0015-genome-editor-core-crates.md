@@ -16,7 +16,7 @@
 
 Логика редактирования генома сейчас распределена между тремя местами:
 
-- `vitagene-genome` (`crates/vitagene-genome/src/asm.rs`, `asm/parser.rs`,
+- `vitagene-genome` (`crates/sim/genome/src/asm.rs`, `asm/parser.rs`,
   `asm/error.rs`, `descriptor.rs`) хранит ISA v1, парсер/ассемблер,
   дизассемблер и общие `InstructionDescriptor`, но не знает о текстовом
   буфере, выделении, истории правок и language service.
@@ -47,7 +47,7 @@ apply-процесса.
 
 ### 1. Headless-крейт `vitagene-genome-editor`
 
-Создаётся `crates/vitagene-genome-editor` (пакет `vitagene-genome-editor`) —
+Создаётся `crates/sim/genome-editor` (пакет `vitagene-genome-editor`) —
 единственный источник истины для редакторской части Genome Lab:
 
 - синтаксис ассемблера: токены/диапазоны, lexer, CST и parser boundary
@@ -88,7 +88,7 @@ apply-процесса.
 
 ### 2. Опциональный UI-крейт `vitagene-ui-editor`
 
-Создаётся `crates/vitagene-ui-editor` (пакет `vitagene-ui-editor`) с префиксом
+Создаётся `crates/ui/editor` (пакет `vitagene-ui-editor`) с префиксом
 `vitagene-ui-*` из `AGENTS.md`:
 
 - владеет только представлением: GPUI-виджет редактора, вьюпорт/раскладка,

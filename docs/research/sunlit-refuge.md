@@ -11,7 +11,7 @@ VIT-224, VIT-227–230 · 20 декабря 2026 года · [Правила 5](
 
 ## За кем следить в игре
 
-В мастере выберите [«Солнечную заводь»](../../scenarios/sunlit_refuge.json)
+В мастере выберите [«Солнечную заводь»](../../assets/scenarios/sunlit_refuge.json)
 со стартом 42. Быстрый запуск на паузе из корня проекта
 
 ```sh
@@ -37,7 +37,7 @@ cargo run --release -p vitagene-desktop -- --sunlit-refuge --start-paused
    закрытия хранилища и восстановления повторились состояния через каждые
    60 тактов вплоть до конца вторых суток.
 
-У [Споры](../../genomes/defense/dawn_spore.asm) два порога. При X от 2 q
+У [Споры](../../assets/genomes/defense/dawn_spore.asm) два порога. При X от 2 q
 она закрывает программу роста и укрепляется. Для пробуждения нужно меньше
 1 q X, свет от 0,1 и возраст от четырёх тактов. Пока она ждёт, обслуживание,
 ремонт и исполнение генов продолжают стоить энергии. Охота продолжается.
@@ -102,7 +102,7 @@ cargo run --release -p vitagene-desktop -- --sunlit-refuge --start-paused
 У всех двенадцати последних представителей этих линий причина смерти
 одна — не хватило энергии на обслуживание. Это непосредственная причина
 смерти. По ней одной нельзя определить, какого ресурса им не хватало.
-У [исходного потребителя детрита](../../genomes/reference/g2_detritivore.asm)
+У [исходного потребителя детрита](../../assets/genomes/reference/g2_detritivore.asm)
 вообще нет программы деления. Ковры и Споры успели оставить потомство.
 Все 842 смерти в линии Игл связаны с неоплаченным обслуживанием.
 Добычу засчитывали только при фактическом получении вещества от жертвы.
@@ -127,7 +127,7 @@ cargo run --release -p vitagene-desktop -- --sunlit-refuge --start-paused
 Для сохранения в момент рождения укажите новый каталог в команде
 
 ```sh
-cargo run --release -p vitagene-headless -- --scenario scenarios/sunlit_refuge.json --seed 43 --ticks 62804 --summary-every 0 --checkpoint-out target/sail-7319
+cargo run --release -p vitagene-headless -- --scenario assets/scenarios/sunlit_refuge.json --seed 43 --ticks 62804 --summary-every 0 --checkpoint-out target/sail-7319
 ```
 
 Состояние на такте 62 804 — `856dbb738e22cd42ccb19a6124dbd1171df88093cccba6c40ed2c2dcca1ddc1c`.
@@ -161,7 +161,7 @@ cargo run --release -p vitagene-headless -- --scenario scenarios/sunlit_refuge.j
 ```sh
 cargo test --release -p vitagene-scheduler --test photooxidation
 cargo test --release -p vitagene-headless --test sunlit_refuge -- --include-ignored --nocapture
-cargo run --release -p vitagene-headless -- --scenario scenarios/sunlit_refuge.json --ticks 600 --summary-every 60 --gas-region 5,5
+cargo run --release -p vitagene-headless -- --scenario assets/scenarios/sunlit_refuge.json --ticks 600 --summary-every 60 --gas-region 5,5
 ```
 
 Контрольные хеши на такте 130 006 со стартом 42

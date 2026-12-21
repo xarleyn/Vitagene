@@ -36,7 +36,7 @@
 > `vitagene-protocol::state_root_v2` (домены `vitagene-state-root-v2`,
 > `algorithm_version = 2`, 28 логических коллекций, additive scheduler
 > extension v12, golden-векторы `SRH2-00..08` в
-> `crates/vitagene-protocol/tests/fixtures/state_root_v2_vectors.json`).
+> `crates/runtime/protocol/tests/fixtures/state_root_v2_vectors.json`).
 > Текст ниже сохранён как исторический дизайн-вход; при расхождении приоритет у
 > ADR-0022 и нормативных спецификаций.
 
@@ -50,8 +50,8 @@
 
 | Механизм | Где живёт | Домен | Что хешируется | Замечание |
 | --- | --- | --- | --- | --- |
-| `state_hash` манифеста v1 | [`manifest.rs`](../../crates/vitagene-protocol/src/manifest.rs), [`snapshot.rs`](../../crates/vitagene-protocol/src/snapshot.rs) | `b"VGSTATE1"` | Отсортированные дескрипторы секций `(kind, schema_version, logical_key, object_digest)` | Это корень **раскладки снапшота**, а не нормализованного логического состояния |
-| `Simulation::state_hash` | [`hash.rs`](../../crates/vitagene-scheduler/src/hash.rs) | `b"vitagene-sim-state-v1"` | Прямая каноническая сериализация in-memory авторитетного состояния `Simulation` | Уже покрывает больше runtime-полей, чем v1 snapshot DTO, но не является `StateRootHash` v2 и тоже обязан быть заморожен как v1 |
+| `state_hash` манифеста v1 | [`manifest.rs`](../../crates/runtime/protocol/src/manifest.rs), [`snapshot.rs`](../../crates/runtime/protocol/src/snapshot.rs) | `b"VGSTATE1"` | Отсортированные дескрипторы секций `(kind, schema_version, logical_key, object_digest)` | Это корень **раскладки снапшота**, а не нормализованного логического состояния |
+| `Simulation::state_hash` | [`hash.rs`](../../crates/runtime/scheduler/src/hash.rs) | `b"vitagene-sim-state-v1"` | Прямая каноническая сериализация in-memory авторитетного состояния `Simulation` | Уже покрывает больше runtime-полей, чем v1 snapshot DTO, но не является `StateRootHash` v2 и тоже обязан быть заморожен как v1 |
 
 Точная формула v1 `state_hash` манифеста (по коду):
 
@@ -76,8 +76,8 @@ state_hash = BLAKE3(preimage)
   снапшоте: их наличие и digest меняют корень.
 - `object_digest` каждой секции считается по домену `VGO1`:
   `BLAKE3(b"VGO1" || kind_le_u16 || schema_le_u16 || canonical_payload)`
-  ([`vgo.rs`](../../crates/vitagene-protocol/src/vgo.rs)).
-- Логические ключи v1 секций ([`dto.rs`](../../crates/vitagene-protocol/src/dto.rs)):
+  ([`vgo.rs`](../../crates/runtime/protocol/src/vgo.rs)).
+- Логические ключи v1 секций ([`dto.rs`](../../crates/runtime/protocol/src/dto.rs)):
   - `WorldConfig`: `world_id` (16 байт);
   - `SchedulerState`, `RngState`, `PhysicsState`, `EvolutionState`: пустой ключ
     (singleton); `WorldSnapshot::state_hash()` тем не менее передаёт для
@@ -152,7 +152,7 @@ state_hash = BLAKE3(preimage)
 ### 2.1. Примитивы канонического кодирования
 
 Для v2 предлагается сохранить правила канонического кодирования репозитория
-([`canonical.rs`](../../crates/vitagene-protocol/src/canonical.rs),
+([`canonical.rs`](../../crates/runtime/protocol/src/canonical.rs),
 [save-format-v1.md](../protocol/save-format-v1.md) §1) и зафиксировать их
 отдельно для logical state root:
 
@@ -323,8 +323,8 @@ StateRootHashV2 =
 Ниже — сверка фактических структур текущего кода (`Cell`, `VmState`, `Bond`,
 `PhysicsBody`, `World`, `Chemistry`, `Simulation`, `LineageGraph`,
 `ComponentTracker`, `GenomeStore`, `Pcg32`) с v1 DTO
-([`dto.rs`](../../crates/vitagene-protocol/src/dto.rs),
-[`snapshot.rs`](../../crates/vitagene-protocol/src/snapshot.rs)). v1 не
+([`dto.rs`](../../crates/runtime/protocol/src/dto.rs),
+[`snapshot.rs`](../../crates/runtime/protocol/src/snapshot.rs)). v1 не
 изменяется; таблицы задают требования к v2 и объясняют, почему миграция v1→v2
 не может быть простым «дополнить нулями».
 
@@ -337,14 +337,14 @@ StateRootHashV2 =
 
 | Поле/аспект | v1 `CellPageV1` | Авторитетный источник в коде | Пробел/риск | Предложение v2 |
 | --- | --- | --- | --- | --- |
-| Возраст | `age_ticks: u32` | `Cell.age_ticks: u64` ([`cell.rs`](../../crates/vitagene-cell/src/cell.rs)) | Усечение после `u32::MAX`; уже отмечено в [14](../14-nexus-decisions.md) §14.6 и ADR-0010 Follow-up | `age_ticks: u64` без усечения; golden-границы `0`, `u32::MAX`, `u32::MAX+1`, `u64::MAX` |
+| Возраст | `age_ticks: u32` | `Cell.age_ticks: u64` ([`cell.rs`](../../crates/sim/cell/src/cell.rs)) | Усечение после `u32::MAX`; уже отмечено в [14](../14-nexus-decisions.md) §14.6 и ADR-0010 Follow-up | `age_ticks: u64` без усечения; golden-границы `0`, `u32::MAX`, `u32::MAX+1`, `u64::MAX` |
 | Геном | Только `genome_digests` | `Cell.genome: GenomeId` + `GenomeStore` | Digest не заменяет стабильный `GenomeId` и не покрывает аллокатор `next_genome_id` | Хранить `genome: GenomeId`; digest — проверяемая производная по коллекции `Genome` |
 | Ресурсы/пулы | Одна колонка `resources_q16_16` | `energy_raw`, `n_raw`, `f_raw`, `b_raw`, `m_raw`, `d_raw`, `x_raw` | Свёртка шести пулов в одно число необратима и теряет состав клетки | Явные поля `n_raw`, `f_raw`, `b_raw`, `m_raw`, `d_raw`, `x_raw` (каждое `i32` LE) |
 | Радиус | Нет | `Cell.radius: Fx`; также `PhysicsBody.radius` | Потеря геометрии/коллизий; дублирование с телом физики | Явное поле радиуса либо единая авторитетная точка (см. §3.6 и OQ) |
 | Идентичность/история | Нет | `birth_tick`, `birth_depth` | Теряются birth-метаданные, влияющие на эволюцию/линию | Включить `birth_tick: u64`, `birth_depth: u32` |
 | Повреждение/свет/жизнь | Нет | `damage_raw`, `light_accumulator_raw`, `alive` | Будущие тики зависят от повреждения и светового аккумулятора | Включить явно; `alive` не выводить только из `lifecycle` без проверки инварианта |
 | `orientation`, `phenotype` | Есть колонки | В `Cell` таких полей **нет** (по текущему коду) | «Фантомные» поля без источника; миграция может записать нули и исказить состояние | Для v2 явно: удалить/зарезервировать или определить реальный источник; не заполнять default молча |
-| Жизненный цикл | Нет | `LifecycleState`: `Active`, `Replicating { started_tick, genome_len_instructions, duration_ticks, elapsed_ticks, reserved_b_raw, reserved_m_raw }`, `ReadyToDivide { started_tick, ready_tick, expires_tick, genome_len_instructions, duration_ticks, reserved_b_raw, reserved_m_raw }`, `Dead { cause }` ([`lifecycle.rs`](../../crates/vitagene-cell/src/lifecycle.rs)) | Теряются резервы, таймеры репликации/деления, причина смерти; прерывается восстановление репликации | Тегированное перечисление со стабильными кодами и всеми полями; никаких «нулевых резервов» по умолчанию |
+| Жизненный цикл | Нет | `LifecycleState`: `Active`, `Replicating { started_tick, genome_len_instructions, duration_ticks, elapsed_ticks, reserved_b_raw, reserved_m_raw }`, `ReadyToDivide { started_tick, ready_tick, expires_tick, genome_len_instructions, duration_ticks, reserved_b_raw, reserved_m_raw }`, `Dead { cause }` ([`lifecycle.rs`](../../crates/sim/cell/src/lifecycle.rs)) | Теряются резервы, таймеры репликации/деления, причина смерти; прерывается восстановление репликации | Тегированное перечисление со стабильными кодами и всеми полями; никаких «нулевых резервов» по умолчанию |
 | Слоты связей | Нет | `Cell.bond_slots: [Option<BondId>; BOND_SLOTS]` | Теряется связь клетки со слотами и порядок слотов; ломается инвариант с `Bond.slot_a/slot_b` | Сохранять `bond_slots` как `u64`-коды с явным `None`/`Some`; проверять согласованность с `Bond` |
 | Ключ/страницы | Ключ `start_id` страницы 4096 | `CellId` (`u64`) | Зависимость корня от размера страницы | Логический ключ = `CellId`; страницы — только транспорт/хранение |
 
@@ -354,7 +354,7 @@ StateRootHashV2 =
 `exec_state: u32`, `fuel_q16_16: i32`, `timers: u32`, `memory: Vec<Vec<u8>>`,
 `epigenome: Vec<Vec<u8>>`.
 
-| Поле/аспект | v1 `VmPageV1` | Авторитетный источник в коде (`VmState`, [`state.rs`](../../crates/vitagene-genevm/src/state.rs)) | Пробел/риск | Предложение v2 |
+| Поле/аспект | v1 `VmPageV1` | Авторитетный источник в коде (`VmState`, [`state.rs`](../../crates/sim/genevm/src/state.rs)) | Пробел/риск | Предложение v2 |
 | --- | --- | --- | --- | --- |
 | Регистры | Нет | `registers: [i32; REGISTER_COUNT]` (16 Q16.16) | Потеря рабочего состояния VM | Явный массив 16 × `i32` LE |
 | Флаги сравнения | Нет | `flags: CmpFlags` (`eq`, `lt`, `gt`) | Влияет на ветвления следующего тика | Явная структура/битовая маска с зафиксированными полями |
@@ -373,7 +373,7 @@ StateRootHashV2 =
 В v1 `BondPageV1` содержит: `start_id`, `ids`, `cell_a`, `cell_b`,
 `rest_length_q16_16`, `stiffness_q16_16`, `transport_state: u16`,
 `pending_signals: u32`, `flags: u16`. Физическая структура `Bond`
-([`bond.rs`](../../crates/vitagene-physics/src/bond.rs)) содержит: `bond_id`,
+([`bond.rs`](../../crates/sim/physics/src/bond.rs)) содержит: `bond_id`,
 `cell_a`, `cell_b`, `slot_a`, `slot_b`, `rest_length`, `stiffness`, `damping`,
 `strain_ticks`.
 
@@ -397,10 +397,10 @@ StateRootHashV2 =
 | Поля и химия | `FieldTileV1`: `field_id`, `layer`, `chunk_x/chunk_y: i32`, `values_q16_16`; runtime `World` имеет double-buffered `FieldStorage`, `FlowField`, `Chemistry.cumulative_sinks_raw`, а `Simulation` — `organic_fuel`/`organic_detritus` | Нет flow-поля, стоков химии, органических сеток; не зафиксировано, должен ли сохраняться следующий буфер; `chunk_x/y` — `i32` и тайлинг совпадает с runtime-чанком | Явные коллекции/слои для всех каналов, flow-поля, химических стоков и органических сеток; зафиксировать авторитетность current/next по [persistence-spec.md](../persistence-spec.md) §3; логические блоки не зависят от runtime `chunk_size` |
 | `PhysicsStateV1` | `solver_version`, `warm_start_impulses` (`bond_id`, `normal_impulse_q16_16`, `tangent_impulse_q16_16`) | Нет тел: `PhysicsBody` (`id`, `pos`, `vel`, `radius`, `mass`, `alive`, `remainders.pos_x/y/vel_x/y`); тёплый старт без тел недостаточен | Включить тела и remainder’ы (или объединить с клетками с явной единственной авторитетной точкой), импульсы по `bond_id`; проверить, что snapshot восстанавливает физику байт-в-байт |
 | `EvolutionStateV1` | `median_depth_high_water_q16_16`, `max_depth_high_water`, `detectors` (`detector_id`, `armed`, `last_fired_tick`, `observed_peak_q16_16`, `cooldown_until_tick`) | Нужно доказать фактическую привязку к runtime evolution; аналитика/метрики производны и не должны попадать в корень, если не влияют на будущее | Включать в корень только future-affecting эволюционное состояние и детекторы; аналитические временные ряды — отдельные optional-секции вне корня |
-| `GenomeV1` | `schema_version`, `isa_version`, `genome_bytes`; ключ — `isa_version || digest` | Нет соответствия `GenomeId -> bytes/digest` и `next_genome_id`; `GenomeStoreSnapshot` содержит `entries: Vec<GenomeStoreEntry>` с `id`, `digest`, `bytes` и `next_id` ([`store.rs`](../../crates/vitagene-genome/src/store.rs)) | Коллекция `Genome` с ключом `GenomeId`; проверка digest/каноничности bytes и уникальности; включить `next_genome_id` |
-| `LineageSegmentV1` / `LineageRecordV1` | `lineage_id`, `parent_lineage_id: Option<u64>`, `birth_tick`, `birth_depth`, `genome_digest`, `mutation_count` | В `MutationRecord` ([`mutation.rs`](../../crates/vitagene-lineage/src/mutation.rs)) есть `event_id`, `genome_id`, `parent_genome_ids`, `edges: Vec<LineageEdge>`, `mutation_kind`, `tick`, `cell_id`, `lineage_id`, `birth_depth`, `fate`, `genome_digest: Option<GenomeDigest>`; v1 DTO теряет рёбра, тип мутации, судьбу, клетку, event_id; одного `parent_lineage_id` недостаточно | Полная запись `LineageEvent` по `event_id` + `next_event_id` (и, если сегменты важны, `sealed`/границы сегментов как метаданные хранения); проверить DAG-инварианты |
-| Организмы | `SchedulerStateV1.next_organism_id`; в `hash.rs` — проекция `cell -> organism` + `next_organism_id` | В snapshot DTO нет ни отображения, ни `ComponentTrackerSnapshot` (`next_organism_id`, `components` с `OrganismComponent { id, cells, creation_tick, predecessors }`, `edges` — [`components.rs`](../../crates/vitagene-morphogenesis/src/components.rs)) | Определить, что авторитетно (проекция/компоненты/аллокатор), включить в корень; проверить, что восстановление даёт те же ID компонент и future splits/merges |
-| `RngStateV1` | `algorithm_id: u16`, `algorithm_version: u16`, потоки `{stream_id: u64, state: [u64; 4], counter: u64}` | Реальный `Pcg32` имеет `state: u64` и `inc/increment: u64` (`ALGORITHM = "pcg32-xsh-rr-64-32"`, `VERSION = 1` — [`rng.rs`](../../crates/vitagene-core/src/rng.rs)); `[u64; 4] + counter` не соответствует фактическому состоянию; в runtime сейчас два stateful-потока (`stream_simulation`, `rng_mutation`), а в [14](../14-nexus-decisions.md) §14.3 назван реестр доменов `simulation, genevm, actions, mutation, fields, interactions`; per-cell RNG refs в коде не реализованы | Для v2 — точное состояние `Pcg32` (state/increment) и явная политика «какие потоки всегда присутствуют»; ключ `stream_id`, стабильные ID доменов; если появятся per-cell потоки/ссылки — отдельная коллекция или поле с явной версией семантики; тестовый RNG стенда исключён |
+| `GenomeV1` | `schema_version`, `isa_version`, `genome_bytes`; ключ — `isa_version || digest` | Нет соответствия `GenomeId -> bytes/digest` и `next_genome_id`; `GenomeStoreSnapshot` содержит `entries: Vec<GenomeStoreEntry>` с `id`, `digest`, `bytes` и `next_id` ([`store.rs`](../../crates/sim/genome/src/store.rs)) | Коллекция `Genome` с ключом `GenomeId`; проверка digest/каноничности bytes и уникальности; включить `next_genome_id` |
+| `LineageSegmentV1` / `LineageRecordV1` | `lineage_id`, `parent_lineage_id: Option<u64>`, `birth_tick`, `birth_depth`, `genome_digest`, `mutation_count` | В `MutationRecord` ([`mutation.rs`](../../crates/sim/lineage/src/mutation.rs)) есть `event_id`, `genome_id`, `parent_genome_ids`, `edges: Vec<LineageEdge>`, `mutation_kind`, `tick`, `cell_id`, `lineage_id`, `birth_depth`, `fate`, `genome_digest: Option<GenomeDigest>`; v1 DTO теряет рёбра, тип мутации, судьбу, клетку, event_id; одного `parent_lineage_id` недостаточно | Полная запись `LineageEvent` по `event_id` + `next_event_id` (и, если сегменты важны, `sealed`/границы сегментов как метаданные хранения); проверить DAG-инварианты |
+| Организмы | `SchedulerStateV1.next_organism_id`; в `hash.rs` — проекция `cell -> organism` + `next_organism_id` | В snapshot DTO нет ни отображения, ни `ComponentTrackerSnapshot` (`next_organism_id`, `components` с `OrganismComponent { id, cells, creation_tick, predecessors }`, `edges` — [`components.rs`](../../crates/sim/morphogenesis/src/components.rs)) | Определить, что авторитетно (проекция/компоненты/аллокатор), включить в корень; проверить, что восстановление даёт те же ID компонент и future splits/merges |
+| `RngStateV1` | `algorithm_id: u16`, `algorithm_version: u16`, потоки `{stream_id: u64, state: [u64; 4], counter: u64}` | Реальный `Pcg32` имеет `state: u64` и `inc/increment: u64` (`ALGORITHM = "pcg32-xsh-rr-64-32"`, `VERSION = 1` — [`rng.rs`](../../crates/sim/core/src/rng.rs)); `[u64; 4] + counter` не соответствует фактическому состоянию; в runtime сейчас два stateful-потока (`stream_simulation`, `rng_mutation`), а в [14](../14-nexus-decisions.md) §14.3 назван реестр доменов `simulation, genevm, actions, mutation, fields, interactions`; per-cell RNG refs в коде не реализованы | Для v2 — точное состояние `Pcg32` (state/increment) и явная политика «какие потоки всегда присутствуют»; ключ `stream_id`, стабильные ID доменов; если появятся per-cell потоки/ссылки — отдельная коллекция или поле с явной версией семантики; тестовый RNG стенда исключён |
 | `JournalSegmentV1`, `AnalyticsSegmentV1` | `sealed`, `segment_id`, записи/`payload`; в `WorldSnapshot` — `required=false` | В v1 `state_hash` optional-секции всё равно влияют на корень; replay/аналитика не являются авторитетным будущим состоянием | Хранить как optional-секции целостности/воспроизведения, но исключать из `StateRootHashV2`; `journal_cursor` — метаданные манифеста, а не корень (открытый вопрос о влиянии курсора на будущее — §7) |
 
 ## 4. Заморозка v1, версионирование и миграция
@@ -555,7 +555,7 @@ StateRootHashV2 =
 | Идентичность и версии | `world_id`, `seed`, `tick_rate_hz`/cadence-параметры, `ruleset_version`, `ruleset_hash`, `isa_version`, `determinism_profile`, `scenario_id` | `WorldConfigV1`/`SimConfig`; версии входят в семантический корень или проверяются при восстановлении |
 | Геометрия | `width_cells`, `height_cells`, `cell_size`, `topology`/boundary, параметры пространственной сетки | `WorldConfig`/`SimConfig`; `chunk_size` — раскладочный параметр, не должен влиять на корень |
 | Конфигурация правил | Все параметры, влияющие на будущие тики: свет/циклы, nutrient patches, chemistry diffusion/decay/advection, cadences, cell/vm/physics/offspring-параметры, лимиты | Либо явно в v2, либо восстанавливаются из `ruleset_hash` с проверкой точного совпадения; иначе поведение после restore не гарантировано |
-| Аудит/счётчики | `SimCounters` целиком; `initial_matter_raw`, `initial_energy_pool_raw`, `heat_raw`, `external_energy_input_raw`, `matter_decay_sink_raw` | Присутствуют в `vitagene-sim-state-v1` ([`hash.rs`](../../crates/vitagene-scheduler/src/hash.rs), [`audit.rs`](../../crates/vitagene-scheduler/src/audit.rs)); в v1 DTO отсутствуют — обязательны в v2 |
+| Аудит/счётчики | `SimCounters` целиком; `initial_matter_raw`, `initial_energy_pool_raw`, `heat_raw`, `external_energy_input_raw`, `matter_decay_sink_raw` | Присутствуют в `vitagene-sim-state-v1` ([`hash.rs`](../../crates/runtime/scheduler/src/hash.rs), [`audit.rs`](../../crates/runtime/scheduler/src/audit.rs)); в v1 DTO отсутствуют — обязательны в v2 |
 
 ### 6.2. Планировщик, аллокаторы, очереди и таймеры
 
@@ -564,8 +564,8 @@ StateRootHashV2 =
 | Время/фаза | `tick`, `sim_time_q32_32`, `phase` | `SchedulerStateV1` |
 | Планировщик | `accumulators` (`subsystem`, `value: i64`), `scheduled_events` (`due_tick`, `sequence`, `subsystem`, `payload`) | `SchedulerStateV1`; если в runtime ещё не реализованы — не создавать фиктивные значения, а синхронизировать схему с реализацией |
 | Аллокаторы | `next_cell_id`, `next_bond_id`, `next_organism_id`, `next_lineage_id`, `next_event_seq`, `next_genome_id` | `SchedulerStateV1` + `GenomeStoreSnapshot.next_id`; проверить отсутствие потерь после restore |
-| Очереди действий | `pending_metabolic`: для каждой клетки FIFO-список полных `ActionEnvelope` (включая `tick`, `phase`, источник, `action_ordinal`, `intent`, `reservation_ref`); `divide_requests` | [`sim.rs`](../../crates/vitagene-scheduler/src/sim.rs), [`actions.rs`](../../crates/vitagene-scheduler/src/actions.rs); сохранять канонический порядок, не runtime-очередь |
-| Резервы/таймеры | Все поля `LifecycleState::Replicating`/`ReadyToDivide` (даты/длительности/`elapsed`/`expires`/резервы `b`/`m`), причина `Dead`, прочие таймеры, если появятся как авторитетные | [`lifecycle.rs`](../../crates/vitagene-cell/src/lifecycle.rs); таймеры не выводятся из `tick` без явного правила |
+| Очереди действий | `pending_metabolic`: для каждой клетки FIFO-список полных `ActionEnvelope` (включая `tick`, `phase`, источник, `action_ordinal`, `intent`, `reservation_ref`); `divide_requests` | [`sim.rs`](../../crates/runtime/scheduler/src/sim.rs), [`actions.rs`](../../crates/runtime/scheduler/src/actions.rs); сохранять канонический порядок, не runtime-очередь |
+| Резервы/таймеры | Все поля `LifecycleState::Replicating`/`ReadyToDivide` (даты/длительности/`elapsed`/`expires`/резервы `b`/`m`), причина `Dead`, прочие таймеры, если появятся как авторитетные | [`lifecycle.rs`](../../crates/sim/cell/src/lifecycle.rs); таймеры не выводятся из `tick` без явного правила |
 
 ### 6.3. Клетки и VM
 
@@ -594,8 +594,8 @@ StateRootHashV2 =
 
 | Область | Обязательные данные v2 | Источник/примечание |
 | --- | --- | --- |
-| Скалярные поля | Все каналы `FieldChannel::ALL`, текущий буфер; следующий буфер — если он влияет на будущие тики; явная семантика слоёв | `World`/`FieldStorage` ([`world.rs`](../../crates/vitagene-world/src/world.rs), [`field.rs`](../../crates/vitagene-world/src/field.rs)); логические блоки не зависят от `chunk_size` |
-| Flow/химия/органика | `FlowField`; `Chemistry.cumulative_sinks_raw`; `organic_fuel`, `organic_detritus` | `Simulation`/`Chemistry` ([`system.rs`](../../crates/vitagene-chemistry/src/system.rs)); всё это есть в `vitagene-sim-state-v1`, но отсутствует в v1 DTO |
+| Скалярные поля | Все каналы `FieldChannel::ALL`, текущий буфер; следующий буфер — если он влияет на будущие тики; явная семантика слоёв | `World`/`FieldStorage` ([`world.rs`](../../crates/sim/world/src/world.rs), [`field.rs`](../../crates/sim/world/src/field.rs)); логические блоки не зависят от `chunk_size` |
+| Flow/химия/органика | `FlowField`; `Chemistry.cumulative_sinks_raw`; `organic_fuel`, `organic_detritus` | `Simulation`/`Chemistry` ([`system.rs`](../../crates/sim/chemistry/src/system.rs)); всё это есть в `vitagene-sim-state-v1`, но отсутствует в v1 DTO |
 | RNG | Алгоритм/версия + потоки с точным состоянием `Pcg32` (`state`, `increment`), явная политика регистрации/сортировки; при появлении per-cell RNG — явные ссылки/состояния | `rng.rs`; состояние тестового RNG Virtual Cluster исключено |
 | Эволюция/аналитика | Future-affecting эволюционное состояние и детекторы; метрики/аналитика — производные и вне корня, если не влияют на будущее | `EvolutionStateV1`; optional-секции хранить отдельно |
 | Sidecar/провенанс | Не входит в checkpoint/схему/корень; хранится отдельно по ADR-0012 | `ProvenanceRecordV1`/`ActorId`/`ProposalId` — метаданные, не авторитетное состояние мира |

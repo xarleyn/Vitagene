@@ -139,7 +139,7 @@ F + B + M, возврат N в воду, число отказов из-за н�
 | `SimBridge` | сервис (не View) | Каналы к sim-потоку, latest-frame slot, подписки, состояние команд, ответы/события |
 
 Общие design tokens v0 и базовые GPUI-примитивы (кнопки, modal, popover,
-таблицы и т. п.) поставляет библиотечный крейт `crates/vitagene-ui-kit`
+таблицы и т. п.) поставляет библиотечный крейт `crates/ui/kit`
 (`vitagene-ui-kit`, см. [ADR-0027](adr/0027-shared-gpui-ui-kit.md)).
 `apps/desktop` и UI-крейты `vitagene-ui-*` потребляют его; доменные экраны,
 состояние мира/сессии и интеграция с `SimBridge` остаются в потребителях.
@@ -304,7 +304,7 @@ pending-флаги `Pausing…`/`Starting…` (ожидание ответа/`St
 допустимы только во вьюпорте мира; элементы UI плоские, контрастные, читаемые.**
 Единая система — текущие токены v0 (второй дизайн-системы/палитры нет).
 Единственный источник истины для design tokens v0 и базовых GPUI-примитивов —
-`crates/vitagene-ui-kit` (`vitagene-ui-kit`, [ADR-0027](adr/0027-shared-gpui-ui-kit.md));
+`crates/ui/kit` (`vitagene-ui-kit`, [ADR-0027](adr/0027-shared-gpui-ui-kit.md));
 `apps/desktop` и `vitagene-ui-*` потребляют его, создавать вторую палитру
 запрещено. `Theme` инициализируется через `vitagene_ui_kit::init(cx)`;
 семантические токены/поверхности документируются и проходят contrast-check до
@@ -465,7 +465,7 @@ AccessKit/CVD/contrast-тесты — в `apps/desktop`.
 вершин. На радиус приходится от двух до четырёх шагов сетки. Если контур
 не помещается целиком, остаются обычные связи. При более чем 2 048 видимых
 клетках, более чем 4 096 отрезках связей или отсутствии близких пар расчёт
-оболочек пропускается. [Замеры стоимости](../benchmarks/corona-membranes.md).
+оболочек пропускается. [Замеры стоимости](../qa/benchmarks/corona-membranes.md).
 
 - Текущая окраска по kind/energy в demo — только демонстрация. Целевое:
   явный color mode + `palette_version`; цвет по хешу генома детерминирован и
@@ -480,7 +480,7 @@ AccessKit/CVD/contrast-тесты — в `apps/desktop`.
   (`g0`–`g15`) несут уникальные `PHN1`-кассеты (солнцееды — тёплые/светлые
   округлые формы, хищники — тёмные/янтарные палочки, лопастные и полигоны с
   толстой стенкой, колонии/рой — холодные голубые/бирюзовые `Lobed`/`Rod`/
-  `Wavy`), см. [genomes/reference/README.md](../genomes/reference/README.md).
+  `Wavy`), см. [assets/genomes/reference/README.md](../assets/genomes/reference/README.md).
   В `Near`/`Mid` LOD мембрана рисуется ломаной (`PathBuilder::fill`) по
   форме `Round/Wavy/Lobed/Rod/Polygon` и внутренней обводкой стенки
   (`PathBuilder::stroke`); толщина и форма скрываются ниже
@@ -509,7 +509,7 @@ AccessKit/CVD/contrast-тесты — в `apps/desktop`.
   хитами без рендера и аллокаций; `PreviewLayout` задаёт раскладку строки
   лидерборда (24 px) и Inspector (64 px). GPUI-виджет `Role::Image` с
   видимой подписью формы — в отдельном `vitagene-ui-phenotype`; golden PNG и
-  manifest лежат в `crates/vitagene-render/tests/goldens/preview/`.
+  manifest лежат в `crates/runtime/render/tests/goldens/preview/`.
 - **Компактный phenotype-инспектор Genome Lab (VIT-176):** правая колонка
   310 px использует `phenotype_inspector_compact`: превью клетки 64 px
   (`PreviewLayout::inspector`; заливка цветом фенотипа, геометрия мембраны
@@ -780,7 +780,7 @@ Ecosystem, Observer, Multiverse). `Mode` (степень вмешательст�
 
 После VIT-115 desktop использует единый с CLI парсер/валидатор сценариев
 (`scenario_shared`, schema v1/v2, `deny_unknown_fields`-эквивалент и те же
-ошибки). Каталог мастера читает все `scenarios/*.json` через общий
+ошибки). Каталог мастера читает все `assets/scenarios/*.json` через общий
 `AssetResolver`; отсутствующий/невалидный сценарий показывается как честный
 `Unavailable`, а черновик `WorldConfig` строится из валидированного файла.
 Кнопка подтверждения в Review запускает новый локальный `SimHost` в фоне из
@@ -967,7 +967,7 @@ vertical/HGT, species heuristic и extinct archive с честными caveats;
 overlay (VIT-73: read-only track агентских действий/interventions/research
 metadata, approval inbox с пересчётом content hash и trusted approve,
 policy-гранты и двухшаговый pause/revoke действий агента, честный локальный
-статус без fake online). Стартовая [«Лагуна»](../scenarios/README.md#desktop_livingjson)
+статус без fake online). Стартовая [«Лагуна»](../assets/scenarios/README.md#desktop_livingjson)
 создаётся по конфигурации `desktop_living_config`. Список из 32 позиций
 повторяется дважды. На сетке 256×256 стартуют 64 клетки с 15 разными
 программами (G0, G1 и G3–G15). В цикле из 600 тиков на свет приходится 480,
@@ -991,7 +991,7 @@ Overlays). Счётчик тайлов в кадре v1 учитывает то�
 адаптер реализован отдельным крейтом `vitagene-mcp` (VIT-104).
 
 - **Режимы и запуск сценариев (VIT-115):** мастер читает каталог
-  `scenarios/*.json` через общий `AssetResolver` и единый headless-парсер
+  `assets/scenarios/*.json` через общий `AssetResolver` и единый headless-парсер
   (`scenario_shared.rs`), черновик совпадает с валидированным файлом, а
   подтверждённый запуск в фоне поднимает новый локальный `SimHost`
   (`Paused`, новый `world_epoch`) и заменяет bridge только после успеха; при
@@ -1189,7 +1189,7 @@ single-instance/focus-forwarding API. Внутри процесса — один
 
 Нормативная основа — [ADR-0021](adr/0021-cell-careers-and-leaderboards.md) и
 `docs/protocol/sim-protocol-v2-queries.md` §5.10. Headless-контроллер и
-GPUI-панель вынесены в отдельный крейт `crates/vitagene-ui-leaderboard`;
+GPUI-панель вынесены в отдельный крейт `crates/ui/leaderboard`;
 интеграция в `apps/desktop` (overlay, палитра/хоткей, read-only v2-запросы через
 `SimBridge`/`SimHost`, роутинг действий) выполнена в VIT-142. Крейт не зависит
 от desktop, ядра и редактора и ничего не мутирует (мир, RNG, `revision`,
@@ -1339,7 +1339,7 @@ GPUI-панель вынесены в отдельный крейт `crates/vita
   --check`, `cargo clippy -p vitagene-desktop -p vitagene-ui-leaderboard
   --all-targets -- -D warnings`, `cargo check --workspace`,
   `dotnet run --file scripts/check-doc-links.cs`; подробности и ограничения — в
-  [`crates/vitagene-ui-leaderboard/README.md`](../crates/vitagene-ui-leaderboard/README.md)
+  [`crates/ui/leaderboard/README.md`](../crates/ui/leaderboard/README.md)
   и [`apps/desktop/README.md`](../apps/desktop/README.md).
 
 ## 6.12. Событийные VFX-анимации (ADR-0025)

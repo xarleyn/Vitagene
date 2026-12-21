@@ -212,7 +212,7 @@ digest-ы также доступны в `StateRootV2::collections()`.
   расширения/схемы, повреждённый payload) даёт типизированную ошибку
   (`StateRootV2Error`/`ProtocolError`), без паники и без подстановки нулей.
 - Golden-векторы `SRH2-00..08` хранятся в
-  `crates/vitagene-protocol/tests/fixtures/state_root_v2_vectors.json` вместе с
+  `crates/runtime/protocol/tests/fixtures/state_root_v2_vectors.json` вместе с
   legacy v2 section hash; тесты проверяют layout/mutation/first-divergence,
   roundtrip/continuation, persistence и отсутствие регрессий v1/v2.
 

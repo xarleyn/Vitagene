@@ -1,21 +1,21 @@
 # 17. Измерение производительности ядра (VIT-75, VIT-30)
 
-- [Замеры 20 декабря 2026 года](../benchmarks/baseline-2026-12-20/REPORT.md)
+- [Замеры 20 декабря 2026 года](../qa/benchmarks/baseline-2026-12-20/REPORT.md)
   охватывают 300 тиков после прогрева, три мира с мутациями, сравнение
   четырёх планов исполнения и запись полных снимков на диск.
-- [Исходные замеры 19 декабря](../benchmarks/REPORT.md) сохраняют короткое
+- [Исходные замеры 19 декабря](../qa/benchmarks/REPORT.md) сохраняют короткое
   окно E10K в 60 тиков для сравнения с первым выпуском стенда.
 - **Связанные документы:**
   [benchmark-plan-10k-100k-1m.md](research/benchmark-plan-10k-100k-1m.md) (VIT-64,
   схема `vitagene.bench-report` v1),
-  [benchmarks/REPORT.md](../benchmarks/REPORT.md),
-  [benchmarks/README.md](../benchmarks/README.md),
-  [crates/vitagene-bench/README.md](../crates/vitagene-bench/README.md),
+  [qa/benchmarks/REPORT.md](../qa/benchmarks/REPORT.md),
+  [qa/benchmarks/README.md](../qa/benchmarks/README.md),
+  [qa/bench/README.md](../qa/bench/README.md),
   [02-architecture.md](02-architecture.md), [08-roadmap-and-quality.md](08-roadmap-and-quality.md).
 
 ## Что добавлено
 
-Новый крейт `crates/vitagene-bench` (подхватывается workspace `crates/*`;
+Новый крейт `qa/bench` (подхватывается workspace `crates/*`;
 корневой `Cargo.toml` не менялся):
 
 1. **Criterion-цели** (`harness = false`, `criterion = "=0.8.2"` в
@@ -44,9 +44,7 @@
      invalid_reason/engine/config(без repeat_index)/checks`; suite проверяет её
      побайтовую идентичность между повторами и помечает точку `invalid` при
      расхождении или `audit_balanced=false`.
-4. **Baseline 2026-12-19** (commit `7beb82b`, AMD эталонном ПК / GPU /
-   Windows 11 Pro / rustc 1.100.1, release): сырые JSON и Criterion-лог в
-   `benchmarks/REPORT.md`, сводка — `benchmarks/REPORT.md`.
+4. [Первая серия измерений](../qa/benchmarks/REPORT.md) проведена в сборке release.
    Ключевые медианы: P1K 718.98 ticks/s (CI 715.23–720.17), P10K 61.68 ticks/s
    (CI 59.11–64.12), E10K 9.37 ticks/s (CI 8.82–9.71; короткий срез 60 тиков
    через первое деление 10 000→20 000, один тик деления ~4.9 с).
@@ -75,7 +73,7 @@
   эталонные хеши, секции снимков и продолжение симуляции. Поля
   `ruleset_hash` и `render` в отчётах CPU остаются пустыми.
 - Формат отчёта/схемы меняется только через `schema_version` и заметку в
-  `benchmarks/README.md`; канонические форматы сохранений и `state_hash` v1 не
+  `qa/benchmarks/README.md`; канонические форматы сохранений и `state_hash` v1 не
   затрагиваются.
 
 ## VIT-101: bounded capture benchmark (100k synthetic)
@@ -116,7 +114,7 @@ cargo run --release -p vitagene-bench --example viewport_capture_100k -- --sampl
 освобождение памяти мира вынесены за границы измеряемого вызова.
 
 Для сравнения двух ревизий нужен один и тот же файл
-`crates/vitagene-bench/benches/scheduler.rs`, общий каталог результатов
+`qa/bench/benches/scheduler.rs`, общий каталог результатов
 Criterion и одинаковые параметры сборки. На исходной ревизии запустите
 
 ```sh
