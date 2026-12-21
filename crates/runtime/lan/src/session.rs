@@ -84,11 +84,7 @@ async fn host(address: SocketAddrV4, shared: Shared) -> Result<()> {
                     window = Instant::now();
                     attempts = 0;
                 }
-                let active = {
-                    let mut state = shared.lock().unwrap();
-                    state.peers.retain(executor::Peer::online);
-                    state.peers.len()
-                };
+                let active = shared.lock().unwrap().reap();
                 if active + pending.len() >= usize::from(MAX_REGIONS) - 1 || attempts >= MAX_ATTEMPTS {
                     incoming.refuse();
                     continue;
@@ -103,7 +99,7 @@ async fn host(address: SocketAddrV4, shared: Shared) -> Result<()> {
             Some(result) = pending.join_next() => {
                 if let Ok(Ok(Ok(connection))) = result {
                     attempts = attempts.saturating_sub(1);
-                    shared.lock().unwrap().peers.push(executor::Peer::new(connection));
+                    shared.lock().unwrap().admit(executor::Peer::new(connection));
                 }
             }
         }
@@ -160,14 +156,18 @@ async fn work(
         state.view.mode = LanMode::Working;
         state.view.status = format!("Подключено к {name}");
     }
+    let mut store = resident::Store::default();
     loop {
         let (tx, rx) = connection
             .accept_bi()
             .await
             .map_err(|_| "Ведущий отключился")?;
-        timeout(WORK_TIMEOUT, wire::perform(tx, rx, &shared, &connection))
-            .await
-            .map_err(|_| "Превышено время выполнения работы")??;
+        timeout(
+            WORK_TIMEOUT,
+            wire::perform(tx, rx, &shared, &connection, &mut store),
+        )
+        .await
+        .map_err(|_| "Превышено время выполнения работы")??;
     }
 }
 

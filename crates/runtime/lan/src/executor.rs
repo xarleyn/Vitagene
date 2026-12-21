@@ -4,11 +4,24 @@ use std::collections::VecDeque;
 use std::sync::mpsc as blocking;
 use vitagene_scheduler::regions::{self, RegionPhase, RegionTask};
 
+#[cfg(test)]
+mod tests;
+
 const WINDOW: Duration = Duration::from_secs(1);
 const BUCKET: Duration = Duration::from_millis(50);
 
+#[derive(Default)]
+struct Measurements {
+    history: VecDeque<(Instant, LanNode)>,
+    resident: u64,
+    region: u8,
+    total_bytes: u64,
+    total_syncs: u64,
+    total_updates: u64,
+}
+
 #[derive(Clone, Default)]
-pub(super) struct Meter(Arc<Mutex<VecDeque<(Instant, LanNode)>>>);
+pub(super) struct Meter(Arc<Mutex<Measurements>>);
 
 pub(super) struct Sample {
     phase: RegionPhase,
@@ -16,6 +29,7 @@ pub(super) struct Sample {
     busy: u64,
     roundtrip: u64,
     bytes: u64,
+    transfer: Option<(u8, u64, bool)>,
 }
 
 impl Sample {
@@ -26,14 +40,28 @@ impl Sample {
             busy,
             roundtrip,
             bytes,
+            transfer: None,
         }
+    }
+
+    pub fn transfer(mut self, worker: u8, resident: u64, patch: bool) -> Self {
+        self.transfer = Some((worker + 1, resident, patch));
+        self
     }
 }
 
 impl Meter {
     pub fn record(&self, sample: Sample) {
         let now = Instant::now();
-        let mut history = self.0.lock().unwrap();
+        let mut measurements = self.0.lock().unwrap();
+        if let Some((region, resident, patch)) = sample.transfer {
+            measurements.region = region;
+            measurements.resident = resident;
+            measurements.total_bytes = measurements.total_bytes.saturating_add(sample.bytes);
+            measurements.total_syncs += u64::from(!patch);
+            measurements.total_updates += u64::from(patch);
+        }
+        let history = &mut measurements.history;
         while history
             .front()
             .is_some_and(|(at, _)| now.duration_since(*at) >= WINDOW)
@@ -47,6 +75,10 @@ impl Meter {
             history.push_back((now, LanNode::default()));
         }
         let (_, node) = history.back_mut().unwrap();
+        if let Some((_, _, patch)) = sample.transfer {
+            node.updates += u64::from(patch);
+            node.syncs += u64::from(!patch);
+        }
         let count = match sample.phase {
             RegionPhase::Fields => &mut node.units_fields,
             RegionPhase::GeneVm => &mut node.units_vm,
@@ -64,8 +96,19 @@ impl Meter {
             local,
             ..LanNode::default()
         };
-        let history = self.0.lock().unwrap();
-        for (_, node) in history.iter().filter(|(at, _)| at.elapsed() < WINDOW) {
+        let measurements = self.0.lock().unwrap();
+        result.resident_bytes = measurements.resident;
+        result.region = measurements.region;
+        result.total_bytes = measurements.total_bytes;
+        result.total_syncs = measurements.total_syncs;
+        result.total_updates = measurements.total_updates;
+        for (_, node) in measurements
+            .history
+            .iter()
+            .filter(|(at, _)| at.elapsed() < WINDOW)
+        {
+            result.updates += node.updates;
+            result.syncs += node.syncs;
             result.busy_us = result.busy_us.saturating_add(node.busy_us);
             result.roundtrip_us = node.roundtrip_us;
             result.units_vm = result.units_vm.saturating_add(node.units_vm);
@@ -83,6 +126,7 @@ pub(super) struct Peer {
     pub meter: Meter,
     handle: tokio::runtime::Handle,
     connection: quinn::Connection,
+    store: Arc<tokio::sync::Mutex<resident::Store>>,
 }
 
 impl Peer {
@@ -90,6 +134,7 @@ impl Peer {
         Self {
             name: connection.remote_address().to_string(),
             connection,
+            store: Arc::default(),
             meter: Meter::default(),
             handle: tokio::runtime::Handle::current(),
         }
@@ -103,31 +148,43 @@ impl Peer {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct Slot {
+    pub peer: Option<Peer>,
+    pub backup: Meter,
+}
+
 struct Assignment {
     local: Meter,
-    peers: Vec<Peer>,
+    slots: Vec<Slot>,
+    world: Option<RegionWorld>,
+    generation: u64,
     shared: Shared,
 }
 
-pub(super) fn assignment(shared: &Shared) -> Option<Box<dyn RegionExecutor>> {
+pub(super) fn assignment(
+    shared: &Shared,
+    world: Option<RegionWorld>,
+) -> Option<Box<dyn RegionExecutor>> {
     let mut state = shared.lock().unwrap();
     if state.view.mode != LanMode::Hosting {
         return None;
     }
-    state.peers.retain(Peer::online);
-    if state.peers.is_empty() {
+    if state.reap() == 0 {
         return None;
     }
     Some(Box::new(Assignment {
         local: state.local.clone(),
-        peers: state.peers.clone(),
+        slots: state.slots.clone(),
+        world,
+        generation: 0,
         shared: shared.clone(),
     }))
 }
 
 impl Assignment {
     fn local(
-        &self,
+        meter: &Meter,
         tick: u64,
         worker: u8,
         phase: RegionPhase,
@@ -136,7 +193,7 @@ impl Assignment {
         let started = Instant::now();
         let units = task.units;
         let output = regions::execute(phase, tick, worker, task)?;
-        self.local.record(Sample::new(
+        meter.record(Sample::new(
             phase,
             units,
             started.elapsed().as_micros() as u64,
@@ -149,7 +206,28 @@ impl Assignment {
 
 impl RegionExecutor for Assignment {
     fn partitions(&self) -> u8 {
-        self.peers.len() as u8 + 1
+        self.slots.len() as u8 + 1
+    }
+
+    fn start_tick(&mut self, previous: u64) {
+        let mut state = self.shared.lock().unwrap();
+        if !Arc::ptr_eq(&state.local.0, &self.local.0) {
+            return;
+        }
+        // Consume the continuity proof until the scheduler commits the whole
+        // tick. A rollback, a new world or resized strips force a cold start.
+        if state.committed.take() != Some((self.world, previous, self.slots.len())) {
+            state.generation += 1;
+        }
+        self.generation = state.generation;
+    }
+
+    fn commit_tick(&mut self, tick: u64) {
+        let mut state = self.shared.lock().unwrap();
+        if Arc::ptr_eq(&state.local.0, &self.local.0) && self.generation == state.generation {
+            state.committed = Some((self.world, tick, self.slots.len()));
+            state.view.tick = tick;
+        }
     }
 
     fn submit(
@@ -158,24 +236,34 @@ impl RegionExecutor for Assignment {
         phase: RegionPhase,
         tasks: Vec<RegionTask>,
     ) -> Result<Vec<Vec<u8>>> {
-        if tasks.len() != self.peers.len() + 1 {
+        if tasks.len() != self.slots.len() + 1 {
             return Err("Неполный набор региональных заданий".into());
         }
         let deadline = Instant::now() + WORK_TIMEOUT;
         let mut tasks = tasks.into_iter();
         let first = tasks.next().unwrap();
-        let mut pending = Vec::with_capacity(self.peers.len());
-        for (i, (peer, task)) in self.peers.iter().zip(tasks).enumerate() {
+        let mut pending = Vec::with_capacity(self.slots.len());
+        for (i, (slot, task)) in self.slots.iter().zip(tasks).enumerate() {
             let worker = (i + 1) as u8;
             let (send, receive) = blocking::sync_channel(1);
             let original = Arc::new(task);
-            if peer.online() {
+            if let Some(peer) = slot.peer.as_ref().filter(|p| p.online()) {
                 let request = original.clone();
                 let connection = peer.connection.clone();
+                let store = peer.store.clone();
+                let generation = self.generation;
                 peer.handle.spawn(async move {
                     let result = tokio::time::timeout(
                         WORK_TIMEOUT,
-                        wire::request(&connection, tick, worker, phase, &request),
+                        wire::request(
+                            &connection,
+                            tick,
+                            worker,
+                            phase,
+                            &request,
+                            generation,
+                            &store,
+                        ),
                     )
                     .await;
                     if let Ok(Ok(reply)) = result {
@@ -183,11 +271,21 @@ impl RegionExecutor for Assignment {
                     }
                 });
             }
-            pending.push((worker, peer, original, receive));
+            pending.push((worker, slot, original, receive));
         }
-        let mut replies = Vec::with_capacity(self.peers.len() + 1);
-        replies.push(self.local(tick, 0, phase, first)?);
-        for (worker, peer, original, receive) in pending {
+        let mut replies = Vec::with_capacity(self.slots.len() + 1);
+        replies.push(Self::local(&self.local, tick, 0, phase, first)?);
+        for (worker, slot, original, receive) in pending {
+            let Some(peer) = &slot.peer else {
+                replies.push(Self::local(
+                    &slot.backup,
+                    tick,
+                    worker,
+                    phase,
+                    Arc::unwrap_or_clone(original),
+                )?);
+                continue;
+            };
             let wait = deadline.saturating_duration_since(Instant::now());
             if let Ok((payload, sample)) = receive.recv_timeout(wait) {
                 peer.meter.record(sample);
@@ -195,7 +293,13 @@ impl RegionExecutor for Assignment {
             } else {
                 // A late stream can no longer publish anything into this tick.
                 peer.disconnect();
-                let output = self.local(tick, worker, phase, Arc::unwrap_or_clone(original))?;
+                let output = Self::local(
+                    &slot.backup,
+                    tick,
+                    worker,
+                    phase,
+                    Arc::unwrap_or_clone(original),
+                )?;
                 replies.push(output);
                 let mut state = self.shared.lock().unwrap();
                 if Arc::ptr_eq(&state.local.0, &self.local.0) {
@@ -205,10 +309,6 @@ impl RegionExecutor for Assignment {
                     ));
                 }
             }
-        }
-        let mut state = self.shared.lock().unwrap();
-        if Arc::ptr_eq(&state.local.0, &self.local.0) {
-            state.view.tick = tick;
         }
         Ok(replies)
     }

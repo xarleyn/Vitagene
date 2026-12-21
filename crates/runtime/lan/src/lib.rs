@@ -3,6 +3,7 @@
 
 mod discovery;
 mod executor;
+mod resident;
 mod session;
 mod wire;
 
@@ -13,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
-use vitagene_scheduler::regions::{RegionExecutor, RegionSource};
+use vitagene_scheduler::regions::{RegionExecutor, RegionSource, RegionWorld};
 
 pub const DISCOVERY_PORT: u16 = 47382;
 type Shared = Arc<Mutex<State>>;
@@ -25,12 +26,47 @@ const WORK_TIMEOUT: Duration = Duration::from_secs(3);
 struct State {
     view: LanSnapshot,
     offers: BTreeMap<String, discovery::Offer>,
-    peers: Vec<executor::Peer>,
+    slots: Vec<executor::Slot>,
+    generation: u64,
+    committed: Option<(Option<RegionWorld>, u64, usize)>,
     local: executor::Meter,
 }
 
 impl State {
-    fn snapshot(&self) -> LanSnapshot {
+    fn reap(&mut self) -> usize {
+        let mut active = 0;
+        for slot in &mut self.slots {
+            if slot.peer.as_ref().is_some_and(executor::Peer::online) {
+                active += 1;
+            } else {
+                slot.peer = None;
+            }
+        }
+        if active == 0 {
+            self.slots.clear();
+            self.committed = None;
+            if self.view.mode == LanMode::Hosting {
+                self.view.tick = 0;
+            }
+        }
+        active
+    }
+
+    fn admit(&mut self, peer: executor::Peer) {
+        self.reap();
+        let slot = executor::Slot {
+            peer: Some(peer),
+            backup: executor::Meter::default(),
+        };
+        if let Some(vacancy) = self.slots.iter_mut().find(|s| s.peer.is_none()) {
+            *vacancy = slot;
+        } else {
+            self.slots.push(slot);
+        }
+    }
+
+    fn snapshot(&mut self) -> LanSnapshot {
+        self.reap();
         let mut view = self.view.clone();
         view.servers = self
             .offers
@@ -38,19 +74,25 @@ impl State {
             .map(|offer| offer.server.clone())
             .collect();
         if matches!(view.mode, LanMode::Hosting | LanMode::Working) {
-            view.nodes.push(self.local.read("Этот ПК", true));
-            view.nodes.extend(
-                self.peers
-                    .iter()
-                    .filter(|p| p.online())
-                    .map(|p| p.meter.read(&p.name, false)),
-            );
+            let mut here = self.local.read("Этот ПК", true);
+            if view.mode == LanMode::Hosting {
+                here.region = 1;
+            }
+            view.nodes.push(here);
+            for (i, slot) in self.slots.iter().enumerate() {
+                let mut node = match &slot.peer {
+                    Some(peer) => peer.meter.read(&peer.name, false),
+                    None => slot.backup.read("Этот ПК", true),
+                };
+                node.region = (i + 2) as u8;
+                view.nodes.push(node);
+            }
         }
         view
     }
 
     fn stop(&mut self) {
-        for peer in &self.peers {
+        for peer in self.slots.iter().filter_map(|s| s.peer.as_ref()) {
             peer.disconnect();
         }
         *self = Self::default();
@@ -67,6 +109,15 @@ pub struct LanServer {
 pub struct LanNode {
     pub name: String,
     pub local: bool,
+    /// One-based spatial slot. Zero means no job has been assigned yet.
+    pub region: u8,
+    pub resident_bytes: u64,
+    pub updates: u64,
+    pub syncs: u64,
+    /// Connection lifetime counters, independent of the UI sampling window.
+    pub total_bytes: u64,
+    pub total_syncs: u64,
+    pub total_updates: u64,
     pub busy_us: u64,
     pub roundtrip_us: u64,
     pub units_vm: u64,
@@ -182,6 +233,11 @@ impl Client {
 impl RegionSource for Client {
     fn begin_tick(&self) -> Option<Box<dyn RegionExecutor>> {
         self.commands.get()?;
-        executor::assignment(&self.shared)
+        executor::assignment(&self.shared, None)
+    }
+
+    fn begin_world_tick(&self, world: RegionWorld) -> Option<Box<dyn RegionExecutor>> {
+        self.commands.get()?;
+        executor::assignment(&self.shared, Some(world))
     }
 }

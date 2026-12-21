@@ -9,7 +9,8 @@ use std::{
 };
 use vitagene_lan::{Client, LanAction, LanMode, LanSnapshot};
 use vitagene_scheduler::{
-    default_genesis_simulation, desktop_living_simulation, regions::RegionSource,
+    default_genesis_simulation, desktop_living_simulation,
+    regions::{RegionExecutor, RegionPhase, RegionSource, RegionTask, RegionWorld},
 };
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -145,7 +146,55 @@ fn helper_process() {
     // full-snapshot comparisons take on a debug runner.
     let mut barrier = String::new();
     assert_eq!(std::io::stdin().read_line(&mut barrier).unwrap(), 0);
-    assert_eq!(helper.snapshot().tick, 12);
+    let view = helper.snapshot();
+    assert_eq!(view.tick, 12);
+    let node = &view.nodes[0];
+    assert!((2..=3).contains(&node.region));
+    assert!(node.resident_bytes > 0 && node.total_updates > node.total_syncs);
+}
+
+// Price the original LAN v1 protocol on the same inputs and actual replies.
+// Includes both framing headers and the old zstd level/threshold but no QUIC.
+struct Traffic<'a> {
+    executor: &'a mut dyn RegionExecutor,
+    legacy: &'a mut u64,
+}
+
+fn legacy_bytes(payload: &[u8]) -> u64 {
+    if payload.len() >= 4096 {
+        payload
+            .len()
+            .min(zstd::bulk::compress(payload, 1).unwrap().len()) as u64
+    } else {
+        payload.len() as u64
+    }
+}
+
+impl RegionExecutor for Traffic<'_> {
+    fn partitions(&self) -> u8 {
+        self.executor.partitions()
+    }
+    fn start_tick(&mut self, previous: u64) {
+        self.executor.start_tick(previous);
+    }
+    fn commit_tick(&mut self, tick: u64) {
+        self.executor.commit_tick(tick);
+    }
+    fn submit(
+        &mut self,
+        tick: u64,
+        phase: RegionPhase,
+        tasks: Vec<RegionTask>,
+    ) -> Result<Vec<Vec<u8>>, String> {
+        for task in &tasks[1..] {
+            *self.legacy += 18 + 4 + legacy_bytes(&task.payload);
+        }
+        let replies = self.executor.submit(tick, phase, tasks)?;
+        for reply in &replies[1..] {
+            *self.legacy += 8 + 4 + legacy_bytes(reply);
+        }
+        Ok(replies)
+    }
 }
 
 #[test]
@@ -172,11 +221,23 @@ fn two_remote_processes_share_the_live_world_across_all_three_phases() {
     let mut reference = desktop_living_simulation().unwrap();
     let mut sim = desktop_living_simulation().unwrap();
     let mut metrics = LanSnapshot::default();
+    let mut legacy = 0;
+    let mut warmup = (0, 0);
     for _ in 0..12 {
         let mut plan = main.begin_tick().unwrap();
         assert_eq!(plan.partitions(), 3);
-        sim.step_regions(plan.as_mut()).unwrap();
+        sim.step_regions(&mut Traffic {
+            executor: plan.as_mut(),
+            legacy: &mut legacy,
+        })
+        .unwrap();
         metrics = main.snapshot();
+        if metrics.tick == 3 {
+            warmup = (
+                legacy,
+                metrics.nodes.iter().map(|n| n.total_bytes).sum::<u64>(),
+            );
+        }
         reference.step().unwrap();
         assert_eq!(sim.state_hash(), reference.state_hash());
         assert_eq!(
@@ -189,8 +250,16 @@ fn two_remote_processes_share_the_live_world_across_all_three_phases() {
     }
     assert_eq!(metrics.tick, 12);
     assert_eq!(metrics.nodes.len(), 3);
+    let actual = metrics.nodes.iter().map(|n| n.total_bytes).sum::<u64>();
+    eprintln!(
+        "LAN v1 vs resident in bytes: all 12 ticks {legacy} -> {actual}, ticks 4..12 {} -> {}",
+        legacy - warmup.0,
+        actual - warmup.1
+    );
+    assert!(actual < legacy && actual - warmup.1 < legacy - warmup.0);
     eprintln!("{} {:?}", sim.state_hash_hex(), metrics.nodes);
     for node in &metrics.nodes[1..] {
+        assert!(node.resident_bytes > 0 && node.total_updates > node.total_syncs);
         assert!(node.bytes > 0 && node.units_fields > 0 && node.busy_us > 0);
     }
     assert!(
@@ -203,6 +272,91 @@ fn two_remote_processes_share_the_live_world_across_all_three_phases() {
     }
     main.dispatch(LanAction::Stop);
     wait(&main, |s| s.mode == LanMode::Off);
+}
+
+#[test]
+fn surviving_slot_keeps_its_state_through_local_takeover_and_replacement() {
+    let (main, view) = host();
+    let join_next = || {
+        let client = join(view.address.clone(), view.code.clone(), true);
+        wait(&client, |s| s.mode == LanMode::Working);
+        client
+    };
+    let a = join_next();
+    wait(&main, |s| s.nodes.len() == 2);
+    let b = join_next();
+    wait(&main, |s| s.nodes.len() == 3);
+    let mut reference = desktop_living_simulation().unwrap();
+    let mut sim = desktop_living_simulation().unwrap();
+    let mut run = |n| {
+        for _ in 0..n {
+            let mut plan = main.begin_tick().unwrap();
+            sim.step_regions(plan.as_mut()).unwrap();
+            reference.step().unwrap();
+            assert_eq!(sim.state_hash(), reference.state_hash());
+        }
+        main.snapshot().nodes
+    };
+    let before = run(6);
+    assert_eq!(b.snapshot().nodes[0].region, 3);
+    a.dispatch(LanAction::Stop);
+    wait(&main, |s| s.nodes.len() == 3 && s.nodes[1].local);
+    let fallback = run(3);
+    assert!(fallback[1].local && fallback[1].region == 2);
+    assert_eq!(fallback[2].name, before[2].name);
+    assert_eq!(fallback[2].total_syncs, before[2].total_syncs);
+    assert!(fallback[2].total_updates > before[2].total_updates);
+
+    let c = join_next();
+    wait(&main, |s| s.nodes.len() == 3 && !s.nodes[1].local);
+    let restored = run(6);
+    assert_eq!(c.snapshot().nodes[0].region, 2);
+    assert!(restored[1].total_syncs > 0 && restored[1].total_updates > 0);
+    assert_eq!(restored[2].name, before[2].name);
+    assert_eq!(restored[2].total_syncs, before[2].total_syncs);
+    // A genuinely new slot changes geometry and invalidates every old base.
+    let _d = join_next();
+    wait(&main, |s| s.nodes.len() == 4);
+    let larger = run(3);
+    assert!(larger[2].total_syncs > before[2].total_syncs);
+    assert_eq!(
+        sim.to_snapshot_v2_complete(vitagene_scheduler::HOST_WORLD_ID)
+            .unwrap(),
+        reference
+            .to_snapshot_v2_complete(vitagene_scheduler::HOST_WORLD_ID)
+            .unwrap()
+    );
+}
+
+#[test]
+fn changing_world_epoch_and_rewinding_start_with_full_images() {
+    let (main, view) = host();
+    let _helper = join(view.address, view.code, true);
+    wait(&main, |s| s.nodes.len() == 2);
+    let game = vitagene_scheduler::SimHost::spawn_default().unwrap();
+    let run = |sim: &mut vitagene_scheduler::Simulation, epoch| {
+        for _ in 0..3 {
+            let mut plan = main
+                .begin_world_tick(RegionWorld {
+                    world: game.world_id(),
+                    branch: game.branch_id(),
+                    epoch,
+                })
+                .unwrap();
+            sim.step_regions(plan.as_mut()).unwrap();
+        }
+        main.snapshot().nodes[1].total_syncs
+    };
+    let mut sim = default_genesis_simulation().unwrap();
+    let first = run(&mut sim, 10);
+    assert!(first > 0);
+    let switched = run(&mut sim, 11);
+    assert!(switched > first);
+    let mut rewound = default_genesis_simulation().unwrap();
+    assert!(run(&mut rewound, 11) > switched);
+    let mut reference = default_genesis_simulation().unwrap();
+    reference.run_ticks(3).unwrap();
+    assert_eq!(rewound.state_hash(), reference.state_hash());
 }
 
 #[test]
