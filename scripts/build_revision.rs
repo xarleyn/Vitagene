@@ -16,8 +16,8 @@ fn revision(value: &str) -> Option<String> {
         .then(|| value.to_ascii_lowercase())
 }
 
-pub fn build_commit() -> Option<String> {
-    println!("cargo:rerun-if-changed=../../scripts/build_revision.rs");
+pub fn build_commit(root: &str) -> Option<String> {
+    println!("cargo:rerun-if-changed={root}/scripts/build_revision.rs");
     for name in ["VITAGENE_BUILD_COMMIT", "GITHUB_SHA"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -29,7 +29,7 @@ pub fn build_commit() -> Option<String> {
         }
     }
     // An exported source archive may sit inside an unrelated repository.
-    if !Path::new("../../.git").exists() {
+    if !Path::new(root).join(".git").exists() {
         return None;
     }
     let mut files = vec!["HEAD".to_owned(), "packed-refs".to_owned()];

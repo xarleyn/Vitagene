@@ -334,8 +334,8 @@ internal static class ReleasePackager
         {
             "apps/headless/Cargo.toml",
             "apps/desktop/Cargo.toml",
-            "crates/vitagene-mcp/Cargo.toml",
-            "crates/vitagene-bench/Cargo.toml",
+            "crates/runtime/mcp/Cargo.toml",
+            "qa/bench/Cargo.toml",
         })
         {
             var manifestPath = Path.Combine(root, relative);
@@ -565,8 +565,8 @@ internal static class ReleasePackager
             {
                 "apps/headless/Cargo.toml",
                 "apps/desktop/Cargo.toml",
-                "crates/vitagene-mcp/Cargo.toml",
-                "crates/vitagene-bench/Cargo.toml",
+                "crates/runtime/mcp/Cargo.toml",
+                "qa/bench/Cargo.toml",
             })
             {
                 var path = Path.Combine(root, member);

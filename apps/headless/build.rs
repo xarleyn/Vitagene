@@ -7,7 +7,7 @@ mod build_revision;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    let commit = build_revision::build_commit()
+    let commit = build_revision::build_commit("../..")
         .map(|s| s.chars().take(12).collect::<String>())
         .unwrap_or_else(|| "unknown".to_owned());
     let profile = env::var("PROFILE").unwrap_or_else(|_| "unknown".to_owned());

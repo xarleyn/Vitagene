@@ -41,7 +41,7 @@ use crate::world_browser::{
 use crate::{Overlay, UiSession, VitageneDesktop};
 
 const VGS_FIXTURE: &[u8] =
-    include_bytes!("../../../../crates/vitagene-persistence/tests/fixtures/fixture_checkpoint.vgs");
+    include_bytes!("../../../../crates/runtime/persistence/tests/fixtures/fixture_checkpoint.vgs");
 
 struct TestDir {
     path: PathBuf,

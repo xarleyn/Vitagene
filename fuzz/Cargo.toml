@@ -16,11 +16,11 @@ fuzzing = ["dep:libfuzzer-sys"]
 
 [dependencies]
 libfuzzer-sys = { version = "0.4", optional = true }
-vitagene-genome = { path = "../crates/vitagene-genome" }
-vitagene-genevm = { path = "../crates/vitagene-genevm" }
-vitagene-persistence = { path = "../crates/vitagene-persistence" }
-vitagene-protocol = { path = "../crates/vitagene-protocol" }
-vitagene-replay = { path = "../crates/vitagene-replay" }
+vitagene-genome = { path = "../crates/sim/genome" }
+vitagene-genevm = { path = "../crates/sim/genevm" }
+vitagene-persistence = { path = "../crates/runtime/persistence" }
+vitagene-protocol = { path = "../crates/runtime/protocol" }
+vitagene-replay = { path = "../crates/runtime/replay" }
 
 [[bin]]
 name = "genevm_decode"
