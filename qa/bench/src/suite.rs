@@ -43,7 +43,7 @@ impl Default for SuiteOptions {
             kinds: BenchmarkKind::ALL.to_vec(),
             seeds: vec![DEFAULT_SEED],
             repeats: DEFAULT_REPEATS,
-            out_dir: PathBuf::from("benchmarks/baseline"),
+            out_dir: PathBuf::from("qa/benchmarks/baseline"),
             notes: String::new(),
             ticks_override: None,
             warmup_ticks_override: None,

@@ -2,7 +2,7 @@
   "schema": "vitagene.scientific-corpus.case-summary",
   "schema_version": 1,
   "case": "s3_periodic_stress_audit_edge",
-  "scenario": "tests/scientific-corpus/inputs/s3_periodic_stress_audit_edge.json",
+  "scenario": "qa/scientific-corpus/inputs/s3_periodic_stress_audit_edge.json",
   "genome": "assets/genomes/reference/g0_phototroph.asm",
   "seed": 3000,
   "ticks": 600,

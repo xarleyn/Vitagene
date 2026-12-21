@@ -1,5 +1,5 @@
 // Read-only. Pass one or more suite output directories, each with its raw runs.
-// dotnet run --file scripts/summarize-bench.cs -- benchmarks/baseline-2026-12-20/passive
+// dotnet run --file scripts/summarize-bench.cs -- out/benchmarks/passive
 // With --compare, pass the same sets of cases for each revision (in any order).
 using System.Globalization;
 using System.Text.Json.Nodes;

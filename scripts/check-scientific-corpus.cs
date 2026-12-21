@@ -1,6 +1,6 @@
 // Scientific corpus golden checker for Vitagene headless runs (VIT-99).
 //
-// Default mode checks tests/scientific-corpus/corpus.json and all committed
+// Default mode checks qa/scientific-corpus/corpus.json and all committed
 // goldens against a fresh set of deterministic headless runs. It validates
 // index versions, input hashes and BLAKE3 artifact index integrity, runs each
 // case in a clean temporary directory with repo-relative inputs, normalizes
@@ -27,7 +27,7 @@ return ScientificCorpusChecker.Run(args);
 
 internal static class ScientificCorpusChecker
 {
-    private const string CorpusDir = "tests/scientific-corpus";
+    private const string CorpusDir = "qa/scientific-corpus";
     private const string CorpusFile = "corpus.json";
     private const string HashesFile = "hashes.blake3";
     private const string GoldensDir = "goldens";
@@ -331,7 +331,7 @@ internal static class ScientificCorpusChecker
             """
             Usage: dotnet run --file scripts/check-scientific-corpus.cs -- [OPTIONS]
 
-            Default mode (check): validate tests/scientific-corpus/corpus.json,
+            Default mode (check): validate qa/scientific-corpus/corpus.json,
             input pins, BLAKE3 artifact index and every golden; run each pinned
             case with a clean temporary output directory; compare canonical
             artifacts byte-for-byte.
@@ -452,7 +452,7 @@ internal static class ScientificCorpusChecker
     private static CheckResult CheckCorpus(string root, string binary)
     {
         var started = Stopwatch.StartNew();
-        var corpusRoot = Path.Combine(root, "tests", "scientific-corpus");
+        var corpusRoot = Path.Combine(root, "qa", "scientific-corpus");
         var corpus = LoadCorpusDefinitions(root, corpusRoot, forUpdate: false);
         ValidateGoldenIndex(root, corpusRoot, corpus);
 
@@ -502,7 +502,7 @@ internal static class ScientificCorpusChecker
 
     private static UpdateResult UpdateCorpus(string root, string binary, bool dryRun)
     {
-        var corpusRoot = Path.Combine(root, "tests", "scientific-corpus");
+        var corpusRoot = Path.Combine(root, "qa", "scientific-corpus");
         var corpus = LoadCorpusDefinitions(root, corpusRoot, forUpdate: true);
 
         var workDir = CreateCleanWorkDir();
@@ -574,11 +574,11 @@ internal static class ScientificCorpusChecker
             var hashesChanged = oldHashesBytes is null || !oldHashesBytes.AsSpan().SequenceEqual(newHashesBytes);
             if (corpusChanged)
             {
-                changes.Add("index updated: tests/scientific-corpus/corpus.json");
+                changes.Add("index updated: qa/scientific-corpus/corpus.json");
             }
             if (hashesChanged)
             {
-                changes.Add("index updated: tests/scientific-corpus/hashes.blake3");
+                changes.Add("index updated: qa/scientific-corpus/hashes.blake3");
             }
 
             if (dryRun)
@@ -955,7 +955,7 @@ internal static class ScientificCorpusChecker
             inputs.Add(new InputDef(kind, path, actualBlake3));
         }
 
-        // Every file under tests/scientific-corpus/inputs must be indexed so
+        // Every file under qa/scientific-corpus/inputs must be indexed so
         // adding a scenario/genome cannot silently escape the pin review.
         var localInputsDir = Path.Combine(corpusRoot, InputsDir);
         if (Directory.Exists(localInputsDir))
@@ -2940,8 +2940,8 @@ internal static class ScientificCorpusChecker
             {
                 throw new Exception("path normalization failed for backslash/..");
             }
-            if (NormalizeRepoRelativePath("./tests/./scientific-corpus//inputs/../inputs/x.json")
-                != "tests/scientific-corpus/inputs/x.json")
+            if (NormalizeRepoRelativePath("./qa/./scientific-corpus//inputs/../inputs/x.json")
+                != "qa/scientific-corpus/inputs/x.json")
             {
                 throw new Exception("path normalization failed for dot segments");
             }

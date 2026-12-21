@@ -1,13 +1,13 @@
 //! Stable-toolchain crash-corpus regression test for all VIT-100 fuzz targets.
 //!
-//! Runs every checked-in seed corpus file under `fuzz/corpus/<target>/` and
-//! every checked-in regression input under `fuzz/crash_corpus/<target>/`
+//! Runs every checked-in seed corpus file under `qa/fuzz/corpus/<target>/` and
+//! every checked-in regression input under `qa/fuzz/crash_corpus/<target>/`
 //! through the same shared target bodies used by `cargo fuzz`. Any panic,
 //! abort, hang or unbounded allocation in a decoder turns into a test failure
 //! with the exact target and corpus file path.
 //!
 //! No nightly/libFuzzer is required:
-//! `cargo test --manifest-path fuzz/Cargo.toml --no-default-features`.
+//! `cargo test --manifest-path qa/fuzz/Cargo.toml --no-default-features`.
 
 use std::fs;
 use std::path::{Path, PathBuf};

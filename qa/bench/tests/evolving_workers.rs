@@ -11,7 +11,7 @@ use vitagene_scheduler::{ExecutionRuntime, HOST_BRANCH_ID, HOST_WORLD_ID, Simula
 
 const WINDOW: u64 = 300;
 const END: u64 = DEFAULT_EVOLVING_WARMUP_TICKS + WINDOW;
-// Historical 1-worker runs, 60 + 300 ticks, benchmarks/baseline-2026-12-20/evolving.
+// Historical 1-worker runs, 60 + 300 ticks.
 const WORLDS: [(u64, &str); 3] = [
     (
         42,

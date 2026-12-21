@@ -2,7 +2,7 @@
   "schema": "vitagene.scientific-corpus.case-summary",
   "schema_version": 1,
   "case": "s2_patchy_audit_edge",
-  "scenario": "tests/scientific-corpus/inputs/s2_patchy_audit_edge.json",
+  "scenario": "qa/scientific-corpus/inputs/s2_patchy_audit_edge.json",
   "genome": "assets/genomes/reference/g0_phototroph.asm",
   "seed": 2000,
   "ticks": 180,

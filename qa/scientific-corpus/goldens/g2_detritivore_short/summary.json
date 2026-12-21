@@ -2,7 +2,7 @@
   "schema": "vitagene.scientific-corpus.case-summary",
   "schema_version": 1,
   "case": "g2_detritivore_short",
-  "scenario": "tests/scientific-corpus/inputs/g2_detritivore_short.json",
+  "scenario": "qa/scientific-corpus/inputs/g2_detritivore_short.json",
   "genome": "assets/genomes/reference/g2_detritivore.asm",
   "seed": 200,
   "ticks": 120,

@@ -16,7 +16,7 @@
   "scenario": {
     "name": "g2_detritivore_short",
     "schema_version": 1,
-    "path": "tests/scientific-corpus/inputs/g2_detritivore_short.json",
+    "path": "qa/scientific-corpus/inputs/g2_detritivore_short.json",
     "description": "Short G2 detritivore run on uniform detritus with no light or mineral nutrients; exercises ABSORB/DIGEST and basal decay.",
     "seeds_planned": [],
     "summary_every": 0

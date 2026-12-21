@@ -64,27 +64,27 @@
     },
     {
       "kind": "genome",
-      "path": "tests/scientific-corpus/inputs/g0_prom512.asm",
+      "path": "qa/scientific-corpus/inputs/g0_prom512.asm",
       "blake3": "6f0212a771f882238ce5b2eb35180411eb0e1237539eedc3883a07ef3e1bb713"
     },
     {
       "kind": "scenario",
-      "path": "tests/scientific-corpus/inputs/g2_detritivore_short.json",
+      "path": "qa/scientific-corpus/inputs/g2_detritivore_short.json",
       "blake3": "5af68c8f60b5264db21737fddb7b1f711dbe0a7e2d3795c0211a6b477cb4314a"
     },
     {
       "kind": "scenario",
-      "path": "tests/scientific-corpus/inputs/prom512_audit_edge.json",
+      "path": "qa/scientific-corpus/inputs/prom512_audit_edge.json",
       "blake3": "9b8fc52c8410b7bfec0daec27566c8fff3fdc57adc646174224c9637b8627533"
     },
     {
       "kind": "scenario",
-      "path": "tests/scientific-corpus/inputs/s2_patchy_audit_edge.json",
+      "path": "qa/scientific-corpus/inputs/s2_patchy_audit_edge.json",
       "blake3": "97d0966c56d57a70a08c49b272c9c00159de5bb36b83dd8983098f7d5e71281a"
     },
     {
       "kind": "scenario",
-      "path": "tests/scientific-corpus/inputs/s3_periodic_stress_audit_edge.json",
+      "path": "qa/scientific-corpus/inputs/s3_periodic_stress_audit_edge.json",
       "blake3": "5b81c8ae1eeb9c6bca97a1e884c07417879faaab5411c49e18db1f147726bc48"
     }
   ],
@@ -258,7 +258,7 @@
     {
       "id": "g2_detritivore_short",
       "description": "G2 detritivore on a short uniform-detritus horizon (8 founders, seed 200, 120 ticks, no light or mineral nutrients).",
-      "scenario": "tests/scientific-corpus/inputs/g2_detritivore_short.json",
+      "scenario": "qa/scientific-corpus/inputs/g2_detritivore_short.json",
       "genome": "assets/genomes/reference/g2_detritivore.asm",
       "seed": 200,
       "ticks": 120,
@@ -282,21 +282,21 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "bae8b061426ee335c0eec4c0e3ee333ddd1f6a0758c13a886ad60fb41fa70fff",
-          "size_bytes": 5743
+          "blake3": "8f7ad346f4ac8fd328e2723aee2932802bb864f60dcf442fada11e64b3802a00",
+          "size_bytes": 5740
         },
         {
           "path": "summary.json",
-          "blake3": "72745e5523f5dc2d2983061412dcc3f0ac8402efe23271d2a9b054beee8c00bd",
-          "size_bytes": 2892
+          "blake3": "7aa5d68fa3080f63ebe60c93859febb4279c283b2325c5a8429a03f4fd633aff",
+          "size_bytes": 2889
         }
       ]
     },
     {
       "id": "prom512_audit_edge",
       "description": "VIT-76/VIT-100 prom512 audit-edge regression: G0 promoter threshold 512u, seed 42, first defect tick 2143 exercised through tick 2200.",
-      "scenario": "tests/scientific-corpus/inputs/prom512_audit_edge.json",
-      "genome": "tests/scientific-corpus/inputs/g0_prom512.asm",
+      "scenario": "qa/scientific-corpus/inputs/prom512_audit_edge.json",
+      "genome": "qa/scientific-corpus/inputs/g0_prom512.asm",
       "seed": 42,
       "ticks": 2200,
       "hash_every": 20,
@@ -304,8 +304,8 @@
       "artifacts": [
         {
           "path": "lineage_digest.json",
-          "blake3": "90b4fa0901deea416b45b3eefd24e2ae06720a53dda0516d2b87773ef8b72805",
-          "size_bytes": 2225
+          "blake3": "67567797af60f7a9f227a5ee866b66e308dd70ba9e8afee6b98726464ae15496",
+          "size_bytes": 2222
         },
         {
           "path": "metrics.json",
@@ -319,13 +319,13 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "0a84caed8389d17d145cde27309a1d8f17c66480abca4e29e7a773046b8c9c12",
-          "size_bytes": 5880
+          "blake3": "6632176a1af530bd953868de7f79bd644e77f7bd0d650ad1ddea61fe0302c1c5",
+          "size_bytes": 5874
         },
         {
           "path": "summary.json",
-          "blake3": "d52362bb21a8d4c42d09f685fcd8c32fc96b4958aa2587858504f1f0740980b3",
-          "size_bytes": 3006
+          "blake3": "c3eb2dd8b97d277bf77590517e865443af33ce8b1d550bca640f7f2005a9d2ff",
+          "size_bytes": 3000
         }
       ]
     },
@@ -378,7 +378,7 @@
     {
       "id": "s2_patchy_audit_edge",
       "description": "VIT-100 S2 patchy-nutrients audit-edge regression: seed 2000, 32x32 world, 8 founders, cap 128, 4 patches radius 4, 180 ticks.",
-      "scenario": "tests/scientific-corpus/inputs/s2_patchy_audit_edge.json",
+      "scenario": "qa/scientific-corpus/inputs/s2_patchy_audit_edge.json",
       "genome": "assets/genomes/reference/g0_phototroph.asm",
       "seed": 2000,
       "ticks": 180,
@@ -402,20 +402,20 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "5c0177ac0dee690eef90474fb35c2ebea645386cb7c45d96b5482051142892ff",
-          "size_bytes": 5927
+          "blake3": "2299cfdb13e508216ee5e3f8e31f4e78f37a668267cb7ce739de8a241e411981",
+          "size_bytes": 5924
         },
         {
           "path": "summary.json",
-          "blake3": "1ee2ea4f5a993783c77fa4aafc214f04ce5c932045b3ed39ebb40aedc69e1695",
-          "size_bytes": 2909
+          "blake3": "0efc9e18052c9041eefec61eae024b5add8152c2d0e0b98113e3a2385be610ae",
+          "size_bytes": 2906
         }
       ]
     },
     {
       "id": "s3_periodic_stress_audit_edge",
       "description": "VIT-100 S3 periodic-light-stress audit-edge regression: seed 3000, 32x32 world, 8 founders, cap 128, 600-tick cycle, 600 ticks.",
-      "scenario": "tests/scientific-corpus/inputs/s3_periodic_stress_audit_edge.json",
+      "scenario": "qa/scientific-corpus/inputs/s3_periodic_stress_audit_edge.json",
       "genome": "assets/genomes/reference/g0_phototroph.asm",
       "seed": 3000,
       "ticks": 600,
@@ -439,13 +439,13 @@
         },
         {
           "path": "run_manifest.json",
-          "blake3": "b185c67c103212b938d5bc009fd755e1a1d0a67a9db6e89a9080157b71d8a51e",
-          "size_bytes": 5995
+          "blake3": "f7108f98f632b89c41db65961414bd2f50314560eeb76cc221567608c5bdcd5f",
+          "size_bytes": 5992
         },
         {
           "path": "summary.json",
-          "blake3": "ea88abeedf5b4534f1906aba44bc52691079a62a302613af2939499468180a06",
-          "size_bytes": 2971
+          "blake3": "25e4860f3b6ee884a30579b829dbced800a0f5304ec95154a642bfb861dda4df",
+          "size_bytes": 2968
         }
       ]
     }

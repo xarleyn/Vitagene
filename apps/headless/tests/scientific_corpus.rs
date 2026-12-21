@@ -1,6 +1,6 @@
 //! Scientific regression corpus integration test (VIT-99).
 //!
-//! Verifies `tests/scientific-corpus/corpus.json`, its input pins, the BLAKE3
+//! Verifies `qa/scientific-corpus/corpus.json`, its input pins, the BLAKE3
 //! golden index (`hashes.blake3`) and every golden artifact by re-running all
 //! pinned cases through the compiled `vitagene-headless` binary in temporary
 //! directories. Also covers first-divergence diagnostics, index tamper
@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-const CORPUS_REL: &str = "tests/scientific-corpus";
+const CORPUS_REL: &str = "qa/scientific-corpus";
 
 const SUMMARY_COUNTER_FIELDS: &[&str] = &[
     "births",
@@ -584,7 +584,7 @@ fn validate_corpus(repo_root: &Path, corpus_root: &Path, corpus: &CorpusFile) ->
     let local_inputs_dir = corpus_root.join("inputs");
     for file in walk_files(&local_inputs_dir)? {
         let rel = relative_forward_slash(&local_inputs_dir, &file)?;
-        let repo_rel = format!("tests/scientific-corpus/inputs/{rel}");
+        let repo_rel = format!("qa/scientific-corpus/inputs/{rel}");
         if !input_paths.contains(&repo_rel) {
             return Err(format!(
                 "unindexed corpus input file `{repo_rel}`; add it to inputs[] with a pinned blake3"
@@ -2224,7 +2224,7 @@ fn scientific_corpus_rejects_unindexed_cases_seeds_scenarios_and_inputs() {
     let (_guard3, corpus_copy3) = temp_corpus_copy().expect("temp corpus copy 3");
     let extra_input = corpus_copy3.join("inputs/extra_unindexed.json");
     fs::copy(
-        root.join("tests/scientific-corpus/inputs/g2_detritivore_short.json"),
+        root.join("qa/scientific-corpus/inputs/g2_detritivore_short.json"),
         &extra_input,
     )
     .expect("copy extra input");
@@ -2232,7 +2232,7 @@ fn scientific_corpus_rejects_unindexed_cases_seeds_scenarios_and_inputs() {
         verify_corpus(&root, &corpus_copy3, &binary).expect_err("unindexed input must be rejected");
     assert!(
         error.contains("unindexed corpus input file")
-            && error.contains("tests/scientific-corpus/inputs/extra_unindexed.json"),
+            && error.contains("qa/scientific-corpus/inputs/extra_unindexed.json"),
         "unindexed input error unexpected:\n{error}"
     );
 
@@ -2247,7 +2247,7 @@ fn scientific_corpus_rejects_unindexed_cases_seeds_scenarios_and_inputs() {
         .push(json!({
             "id": "zz_new_scenario",
             "description": "synthetic unindexed scenario",
-            "scenario": "tests/scientific-corpus/inputs/not_in_inputs.json",
+            "scenario": "qa/scientific-corpus/inputs/not_in_inputs.json",
             "genome": "assets/genomes/reference/g0_phototroph.asm",
             "seed": 42,
             "ticks": 20,

@@ -1,14 +1,14 @@
 //! Shared fuzz-target bodies for VIT-100.
 //!
 //! The crate lives outside the root Cargo workspace (`[workspace]` in
-//! `fuzz/Cargo.toml`) and has two consumers:
+//! `qa/fuzz/Cargo.toml`) and has two consumers:
 //!
-//! * `fuzz/fuzz_targets/*.rs` — libFuzzer entry points built by `cargo fuzz`
+//! * `qa/fuzz/fuzz_targets/*.rs` — libFuzzer entry points built by `cargo fuzz`
 //!   on nightly (default feature `fuzzing`);
-//! * `fuzz/tests/corpus_regression.rs` — a stable-toolchain regression test
+//! * `qa/fuzz/tests/corpus_regression.rs` — a stable-toolchain regression test
 //!   that runs the checked-in seed corpus and crash corpus through the exact
 //!   same functions without linking libFuzzer
-//!   (`cargo test --manifest-path fuzz/Cargo.toml --no-default-features`).
+//!   (`cargo test --manifest-path qa/fuzz/Cargo.toml --no-default-features`).
 //!
 //! Every decoder returns a typed `Result`; nothing here panics on arbitrary
 //! input, and input size plus VM instruction/fuel budgets are bounded so a

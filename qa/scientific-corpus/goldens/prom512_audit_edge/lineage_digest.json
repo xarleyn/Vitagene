@@ -9,7 +9,7 @@
   "genomes": [
     {
       "role": "founder",
-      "path": "tests/scientific-corpus/inputs/g0_prom512.asm",
+      "path": "qa/scientific-corpus/inputs/g0_prom512.asm",
       "source_blake3": "6f0212a771f882238ce5b2eb35180411eb0e1237539eedc3883a07ef3e1bb713",
       "canonical_blake3": "187ca366833bd038881e7b5e14fabf0ebff98893b8d5b4c8784285832078d29b",
       "instructions": 7,
@@ -28,7 +28,7 @@
     "replication_starts": 802,
     "division_attempts": 46570
   },
-  "lineage_digest": "c910b56b4beb9a1e4ecb20d929eed49b8b7ca9af3205ae9e6f2b17ad5ad57448",
+  "lineage_digest": "da9f6a220d38bd0f0b2c8a4885798fc83201fe922e74a0f5ec1686181a886d8c",
   "milestone_count": 110,
   "milestone_ticks": [
     20,

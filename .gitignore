@@ -1,5 +1,7 @@
 # Rust
 /target/
+/qa/fuzz/target/
+/qa/fuzz/artifacts/
 **/*.rs.bk
 Cargo.lock.orig
 

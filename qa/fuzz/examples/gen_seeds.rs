@@ -1,7 +1,7 @@
 //! One-shot seed corpus generator for the checked-in fuzz corpus.
 //!
 //! Run with:
-//! `cargo run --manifest-path fuzz/Cargo.toml --no-default-features --example gen_seeds`
+//! `cargo run --manifest-path qa/fuzz/Cargo.toml --no-default-features --example gen_seeds`
 //!
 //! It derives valid VGEN genomes from the reference `.asm` sources and valid
 //! v2 snapshot section payloads from `WorldSnapshotV2::fixture_v2()`, so the
@@ -17,7 +17,7 @@ use vitagene_protocol::fixture_manifest_params_v2;
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let repo = root.parent().expect("fuzz/ sits in repository root");
+    let repo = root.ancestors().nth(2).expect("workspace root");
     for (src, dst) in [
         (
             "assets/genomes/reference/g0_phototroph.asm",

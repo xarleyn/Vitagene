@@ -58,4 +58,3 @@ vitagene-mcp = { path = "crates/runtime/mcp" }
 vitagene-ui-leaderboard = { path = "crates/ui/leaderboard" }
 vitagene-ui-phenotype = { path = "crates/ui/phenotype" }
 vitagene-ui-editor = { path = "crates/ui/editor" }
-vitagene-bench = { path = "qa/bench" }
