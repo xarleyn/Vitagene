@@ -1433,6 +1433,26 @@ fn component_tracker_founder_fraction_and_observations() {
 }
 
 #[test]
+fn component_tracker_borrowed_graph_matches_canonical_snapshot() {
+    let mut tracker = ComponentTracker::new();
+    for (a, b) in [(7, 4), (5, 2), (3, 2), (5, 3), (2, 5)] {
+        tracker.add_bond(cell(a), cell(b), Tick(1));
+    }
+    let expected = [
+        (cell(2), cell(3)),
+        (cell(2), cell(5)),
+        (cell(3), cell(5)),
+        (cell(4), cell(7)),
+    ];
+    let snapshot = tracker.snapshot();
+    assert_eq!(snapshot.edges, expected);
+    assert!(tracker.edges().eq(expected));
+    assert_eq!(tracker.edge_count(), expected.len());
+    assert!(tracker.components().eq(&snapshot.components));
+    assert_eq!(tracker.next_organism_id_raw(), snapshot.next_organism_id);
+}
+
+#[test]
 fn component_tracker_snapshot_restore_preserves_ids_at_tick_999() {
     let mut tracker = ComponentTracker::new();
     tracker.add_bond(cell(1), cell(2), Tick(1));
@@ -1570,6 +1590,15 @@ fn component_tracker_restore_rejects_corrupt_snapshots() {
         Err(MorphogenesisError::InvalidSnapshot(_))
     ));
 
+    for (id, predecessors) in [(0, vec![]), (1, vec![OrganismId(0)])] {
+        let mut bad = good.clone();
+        bad.components[0].id = OrganismId(id);
+        bad.components[0].predecessors = predecessors;
+        assert!(matches!(
+            ComponentTracker::from_snapshot(bad),
+            Err(MorphogenesisError::InvalidSnapshot(_))
+        ));
+    }
     let mut bad = good.clone();
     bad.components[0].predecessors = vec![OrganismId(1)];
     assert!(matches!(

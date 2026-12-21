@@ -524,6 +524,9 @@ fn validate_vgs_source<S: VgsSource>(
         }
     }
 
+    // The last root can include a large packed history. Its decoding and
+    // canonical re-encoding must count towards the same import budget.
+    check_validation_budget(limits, started, ".vgs validation time budget (ms)")?;
     Ok(ValidatedVgs {
         header,
         roots,

@@ -276,7 +276,8 @@ max `262_144`; `SimEventBatchV1` ≤1024 событий; `SimFrameV1` — ≤131
 | --- | --- | --- |
 | Число записей `long_state.cell_instructions` | Больше 8 388 608, включая погибших | `PersistenceFailure` |
 | Число позиций в сетке поля | Больше `V2_MAX_CELLS` | `PersistenceFailure` |
-| Длина секции `EvolutionState` или `FieldTile` | Больше 256 МиБ до разбиения | `PersistenceFailure` |
+| Родословные групп | Свыше 8 388 608 номеров в группе либо 268 435 456 по всем группам | `PersistenceFailure` |
+| Длина секции `EvolutionState` или `FieldTile` | Больше 256 МиБ после [кодирования родословных](../adr/0050-compact-organism-history.md) и до разбиения | `PersistenceFailure` |
 | Самый большой объект этих секций или страница расширенной истории | Больше `max_raw_bytes` текущего хранилища | `NoSpace` |
 
 Для площади сетки `A` и числа каналов `C` объект `FieldTile` занимает

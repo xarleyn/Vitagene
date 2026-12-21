@@ -347,7 +347,9 @@ fn encoded_bytes(sim: &Simulation) -> u64 {
     let snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
     let actual = snapshot.organisms.encode_payload().unwrap().len() as u64;
     let predecessors = predecessor_count(sim.components.components().map(|c| c.predecessors.len()));
-    assert_eq!(evolution_state_v2_bytes(sim, predecessors), actual);
+    let layout = evolution_layout(sim).unwrap();
+    assert_eq!(layout.predecessors, predecessors);
+    assert_eq!(layout.payload_bytes, actual);
     actual
 }
 
@@ -425,6 +427,60 @@ fn both_budgets_charge_each_predecessor_and_each_retained_counter_once() {
     assert!(removed > 0);
     core.sim.components = ComponentTracker::from_snapshot(graph).unwrap();
     assert_eq!(work(&core), with_counters.map(|cost| cost - removed));
+}
+
+#[test]
+fn short_compact_history_page_survives_host_save_restore_and_fork() {
+    use vitagene_core::OrganismId;
+    use vitagene_protocol::snapshot_v2::V2_MAX_ORGANISM_COMPONENTS;
+    let mut sim = chain(2);
+    let mut graph = sim.components.snapshot();
+    graph.next_organism_id = V2_MAX_ORGANISM_COMPONENTS as u64 + 3;
+    graph.components[0].predecessors = (2..graph.next_organism_id).map(OrganismId).collect();
+    sim.components = ComponentTracker::from_snapshot(graph).unwrap();
+    let layout = evolution_layout(&sim).unwrap();
+    assert!(layout.largest_object_bytes < MAX_PAGE_RAW_BYTES);
+    let limit = layout.largest_object_bytes;
+    let work = sim.current_snapshot_work_estimate(limit).unwrap();
+    assert_eq!(
+        sim.current_snapshot_work_estimate(limit - 1)
+            .unwrap_err()
+            .code,
+        SimErrorCode::NoSpace
+    );
+    let snapshot = sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap();
+    assert_eq!(snapshot_work_estimate(&snapshot), work);
+    let dir = TempDir::new().unwrap();
+    let mut core = host(sim, WorldRepository::open(dir.path()).unwrap());
+    core.limits.save_restore_work_budget = work - 1;
+    assert_eq!(save(&mut core).status, SimStatus::Rejected);
+    assert_no_save_started(&core);
+    core.limits.save_restore_work_budget = work;
+    assert_eq!(save(&mut core).status, SimStatus::Accepted);
+    core.pump_pending_saves();
+    let store = core.persistence.as_ref().unwrap();
+    let id = store.jobs[&1].checkpoint_id.unwrap();
+    let manifest = store.repo.load_manifest(id).unwrap();
+    let page = manifest
+        .sections
+        .iter()
+        .find(|desc| desc.kind == ObjectKind::EvolutionState.as_u16())
+        .unwrap();
+    assert_eq!(page.schema_version, PAGED_SECTION_SCHEMA);
+    assert_eq!(
+        store
+            .repo
+            .cas()
+            .inspect_header(&page.object_digest)
+            .unwrap()
+            .uncompressed_length,
+        limit
+    );
+    for fork in [false, true] {
+        let result = restore_or_fork(&mut core, id, fork);
+        assert_eq!(result.status, SimStatus::Completed, "{result:?}");
+        assert!(core.sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap() == snapshot);
+    }
 }
 
 #[test]
@@ -542,6 +598,29 @@ fn exercise_paged_world(sim: Simulation, kind: ObjectKind, page_count: usize) {
         assert!(actual == continued);
     }
     assert_ne!(core.branch_id, HOST_BRANCH_ID);
+}
+
+#[test]
+#[ignore = "large: 256 MiB of IDs plus group data, compacted into two pages"]
+fn compact_multi_page_history_survives_transfer_and_continuation() {
+    use vitagene_core::OrganismId;
+    use vitagene_protocol::snapshot_v2::{MAX_PAGED_SECTION_BYTES, V2_MAX_ORGANISM_COMPONENTS};
+    let config = SimConfig {
+        initial_cells: 32,
+        ..SimConfig::default()
+    };
+    let mut sim = Simulation::from_asm(config, G0_PHOTOTROPH_ASM).unwrap();
+    let mut graph = sim.components.snapshot();
+    let start = graph.next_organism_id;
+    graph.next_organism_id += V2_MAX_ORGANISM_COMPONENTS as u64;
+    for component in &mut graph.components {
+        component.predecessors = (start..graph.next_organism_id).map(OrganismId).collect();
+    }
+    sim.components = ComponentTracker::from_snapshot(graph).unwrap();
+    let layout = evolution_layout(&sim).unwrap();
+    assert_eq!(layout.predecessors * 8, MAX_PAGED_SECTION_BYTES);
+    assert_eq!(layout.payload_bytes, 4_194_304 + 32 * (24 + 8 + 12) + 18);
+    exercise_paged_world(sim, ObjectKind::EvolutionState, 2);
 }
 
 #[test]

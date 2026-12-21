@@ -15,7 +15,8 @@
 //! * `CheckpointId` is still the content digest of the canonical `ManifestV1`
 //!   payload. The manifest `state_hash` is computed over sorted v2 section
 //!   descriptors with the same `VGSTATE1` descriptor formula as v1.
-//! * Section payloads carry a leading `u16 schema_version = 2` and are
+//! * Section payloads carry a leading `u16 schema_version = 2` (4 only
+//!   for compact organism history inside pages, ADR-0050) and are
 //!   positional little-endian with explicit limits, no padding and no `usize`.
 //!
 //! The v2 snapshot is the full authoritative simulation state required for a
@@ -323,6 +324,7 @@ pub fn fixture_manifest_params_v2(
 mod cells;
 mod config;
 mod fields;
+mod organism_history;
 mod pages;
 mod scheduler;
 mod snapshot;
@@ -332,6 +334,7 @@ mod transmission;
 pub use cells::*;
 pub use config::*;
 pub use fields::*;
+pub use organism_history::{EvolutionLayout, MAX_COMPONENT_PREDECESSORS, MAX_TOTAL_PREDECESSORS};
 pub use pages::*;
 pub use scheduler::*;
 pub use snapshot::*;

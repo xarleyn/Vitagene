@@ -103,6 +103,7 @@
 | [0027](adr/0027-shared-gpui-ui-kit.md) | Общий GPUI UI kit `vitagene-ui-kit`: границы зависимостей, владение design tokens v0, примитивы и поэтапная миграция UI-крейтов (VIT-180) | Accepted |
 | [0028](adr/0028-workspace-domain-layout.md) | Доменная структура репозитория: `crates/{sim,runtime,ui}`, `assets/` и `qa/`; замечания к исходному плану и поэтапная миграция workspace (VIT-201) | Proposed |
 | [0042](adr/0042-living-membrane.md) | Общая защита от укусов, сигнал об атаке и восстановление ткани после потери соседа | Accepted |
+| [0050](adr/0050-compact-organism-history.md) | Компактная запись полных родословных в больших мирах и совместимость со старыми сохранениями | Accepted |
 
 ## Соглашения
 

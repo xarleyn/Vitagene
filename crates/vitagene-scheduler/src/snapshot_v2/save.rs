@@ -184,12 +184,13 @@ impl Simulation {
             next_event_id: self.lineage.next_event_id().raw(),
             records: lineage_records,
         };
-        let component_snapshot = self.components.snapshot();
+        // Capture directly from the live graph. An intermediate tracker
+        // snapshot would clone every predecessor list before conversion.
         let organisms = OrganismStateV2 {
-            next_organism_id: component_snapshot.next_organism_id,
-            components: component_snapshot
+            next_organism_id: self.components.next_organism_id_raw(),
+            components: self
                 .components
-                .iter()
+                .components()
                 .map(|component| OrganismComponentV2 {
                     id: component.id.raw(),
                     cells: component.cells.iter().map(|cell| cell.raw()).collect(),
@@ -201,9 +202,9 @@ impl Simulation {
                         .collect(),
                 })
                 .collect(),
-            edges: component_snapshot
-                .edges
-                .iter()
+            edges: self
+                .components
+                .edges()
                 .map(|(a, b)| OrganismEdgeV2 {
                     cell_a: a.raw(),
                     cell_b: b.raw(),

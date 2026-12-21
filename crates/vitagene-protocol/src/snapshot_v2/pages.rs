@@ -28,6 +28,13 @@ pub fn check_instruction_history_count(count: usize) -> Result<(), ProtocolError
 /// Largest physical object for a field or organism section. Extended
 /// instruction history additionally forces pages below the normal threshold.
 pub fn largest_section_object(raw_bytes: u64) -> Result<u64, ProtocolError> {
+    largest_stored_object(raw_bytes, false)
+}
+
+pub(super) fn largest_stored_object(
+    raw_bytes: u64,
+    force_pages: bool,
+) -> Result<u64, ProtocolError> {
     if raw_bytes > MAX_PAGED_SECTION_BYTES {
         return Err(ProtocolError::LengthLimitExceeded {
             field: "paged section bytes",
@@ -35,8 +42,8 @@ pub fn largest_section_object(raw_bytes: u64) -> Result<u64, ProtocolError> {
             limit: MAX_PAGED_SECTION_BYTES,
         });
     }
-    Ok(if raw_bytes > DEFAULT_MAX_RAW_OBJECT_BYTES {
-        MAX_PAGE_RAW_BYTES
+    Ok(if force_pages || raw_bytes > DEFAULT_MAX_RAW_OBJECT_BYTES {
+        raw_bytes.min(PAGE_DATA_BYTES as u64) + HEADER_BYTES as u64
     } else {
         raw_bytes
     })

@@ -107,6 +107,22 @@ fn container_with_bomb_entry() -> Vec<u8> {
 }
 
 #[test]
+fn vgs_export_checks_the_readers_compressed_object_limit_before_publishing() {
+    let (dir, repo, checkpoint) = fixture_repo();
+    let out = dir.path().join("limited.vgs");
+    let mut limits = VgsLimits::default();
+    limits.object.max_compressed_bytes = 1;
+    assert!(matches!(
+        export_vgs(&repo, &[checkpoint], &out, &limits),
+        Err(PersistenceError::SizeLimitExceeded {
+            context: ".vgs record bytes",
+            ..
+        })
+    ));
+    assert!(!out.exists());
+}
+
+#[test]
 fn vgs_defaults_and_untrusted_profile_are_strict() {
     let defaults = VgsLimits::default();
     assert!(defaults.max_entries <= 65_536);

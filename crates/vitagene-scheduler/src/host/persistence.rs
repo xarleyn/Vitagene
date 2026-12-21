@@ -1,32 +1,29 @@
 use super::*;
 use vitagene_protocol::snapshot_v2::{
-    MAX_PAGE_RAW_BYTES, V2_FIELD_CHANNEL_COUNT, V2_MAX_CELLS, check_instruction_history_count,
-    largest_section_object,
+    EvolutionLayout, MAX_PAGE_RAW_BYTES, V2_FIELD_CHANNEL_COUNT, V2_MAX_CELLS,
+    check_instruction_history_count, largest_section_object,
 };
 
 #[cfg(test)]
 #[path = "../../tests/unit/host_snapshot_size_tests.rs"]
 mod snapshot_size_tests;
 
-// The same ancestor can occur in multiple components. Each occurrence is
-// stored separately, even when the histories are identical.
+// Charge every occurrence, even if the physical encoding uses a bitmap.
 fn predecessor_count(lengths: impl Iterator<Item = usize>) -> u64 {
     lengths.fold(0u64, |sum, len| sum.saturating_add(len as u64))
 }
 
-// Mirrors OrganismStateV2::encode_payload before physical paging.
-fn evolution_state_v2_bytes(sim: &Simulation, predecessors: u64) -> u64 {
-    const VERSION: u64 = size_of::<u16>() as u64;
-    const COUNT: u64 = size_of::<u32>() as u64;
-    const ID: u64 = size_of::<u64>() as u64;
-    const HEADER: u64 = VERSION + ID + 2 * COUNT; // allocator, components, edges
-    const COMPONENT: u64 = 2 * ID + 2 * COUNT; // id, creation tick, two lists
+fn evolution_layout(sim: &Simulation) -> Result<EvolutionLayout, SimErrorV1> {
     let graph = sim.components();
-    HEADER
-        .saturating_add(COMPONENT.saturating_mul(graph.component_count() as u64))
-        .saturating_add(ID.saturating_mul(graph.cell_count() as u64))
-        .saturating_add(ID.saturating_mul(predecessors))
-        .saturating_add((2 * ID).saturating_mul(graph.edge_count() as u64))
+    EvolutionLayout::measure(
+        graph.cell_count(),
+        graph.edge_count(),
+        graph
+            .components()
+            .map(|component| component.predecessors.as_slice()),
+        |id| id.raw(),
+    )
+    .map_err(|e| protocol_error(SimErrorCode::PersistenceFailure, false, e.to_string()))
 }
 
 fn check_cell_limit(field: &'static str, count: u64) -> Result<(), SimErrorV1> {
@@ -48,6 +45,10 @@ fn check_cell_limit(field: &'static str, count: u64) -> Result<(), SimErrorV1> {
 fn check_raw_size(kind: &str, bytes: u64, max_raw_bytes: u64) -> Result<(), SimErrorV1> {
     let bytes = largest_section_object(bytes)
         .map_err(|e| protocol_error(SimErrorCode::PersistenceFailure, false, e.to_string()))?;
+    check_object_size(kind, bytes, max_raw_bytes)
+}
+
+fn check_object_size(kind: &str, bytes: u64, max_raw_bytes: u64) -> Result<(), SimErrorV1> {
     if bytes > max_raw_bytes {
         return Err(protocol_error(
             SimErrorCode::NoSpace,
@@ -150,11 +151,10 @@ impl Simulation {
         if counters > V2_MAX_CELLS {
             check_raw_size("SchedulerState", MAX_PAGE_RAW_BYTES, max_raw_bytes)?;
         }
-        let predecessors =
-            predecessor_count(self.components().components().map(|c| c.predecessors.len()));
-        check_raw_size(
+        let history = evolution_layout(self)?;
+        check_object_size(
             "EvolutionState",
-            evolution_state_v2_bytes(self, predecessors),
+            history.largest_object_bytes,
             max_raw_bytes,
         )?;
         let world = self.world();
@@ -174,7 +174,7 @@ impl Simulation {
             field_area,
             channels,
             genome_blocks: genome_work(self.genomes().iter_bytes().map(|(_, bytes)| bytes.len())),
-            predecessors,
+            predecessors: history.predecessors,
             counters,
         }
         .estimate())

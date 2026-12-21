@@ -78,13 +78,21 @@ pub(crate) fn commit_checkpoint(
     dir: &str,
     profile: ExportProfile,
 ) -> Result<CheckpointCommit, String> {
-    let repo = WorldRepository::open(dir)
-        .map_err(|error| format!("failed to open checkpoint repository `{dir}`: {error}"))?;
     let snapshot = match profile {
         ExportProfile::Current => sim.to_snapshot_v2_complete(HEADLESS_WORLD_ID),
         ExportProfile::LegacyV11 => sim.to_snapshot_v2(HEADLESS_WORLD_ID),
     }
     .map_err(|error| format!("failed to capture v2 snapshot: {error}"))?;
+    if profile == ExportProfile::LegacyV11
+        && snapshot
+            .organisms
+            .requires_compact_history()
+            .map_err(|e| e.to_string())?
+    {
+        return Err("large organism histories require --export-profile current".to_owned());
+    }
+    let repo = WorldRepository::open(dir)
+        .map_err(|error| format!("failed to open checkpoint repository `{dir}`: {error}"))?;
     let expected_head = match repo.branch_head(HEADLESS_BRANCH_ID) {
         Ok(head) => head,
         Err(vitagene_persistence::PersistenceError::BranchNotFound { .. }) => None,

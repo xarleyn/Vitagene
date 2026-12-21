@@ -399,6 +399,11 @@ impl OrganismStateV2 {
             }
             ensure_strictly_sorted_by(&component.cells, |c| *c, "organism_cells")?;
             ensure_strictly_sorted_by(&component.predecessors, |p| *p, "organism_predecessors")?;
+            organism_history::check_range(
+                &component.predecessors,
+                component.id,
+                self.next_organism_id,
+            )?;
         }
         if self.edges.len() > V2_MAX_ORGANISM_EDGES {
             return Err(ProtocolError::LengthLimitExceeded {
@@ -418,10 +423,41 @@ impl OrganismStateV2 {
         Ok(())
     }
 
+    fn layout(&self) -> Result<EvolutionLayout, ProtocolError> {
+        EvolutionLayout::measure(
+            self.components.iter().map(|c| c.cells.len()).sum(),
+            self.edges.len(),
+            self.components.iter().map(|c| c.predecessors.as_slice()),
+            |id| *id,
+        )
+    }
+
+    /// Old checkpoint readers cannot decode the compact representation.
+    pub fn requires_compact_history(&self) -> Result<bool, ProtocolError> {
+        Ok(self.layout()?.compact)
+    }
+
     pub fn encode_payload(&self) -> Result<Vec<u8>, ProtocolError> {
+        self.encode_for_storage(false).map(|(bytes, _)| bytes)
+    }
+
+    pub(super) fn encode_for_storage(
+        &self,
+        paging: bool,
+    ) -> Result<(Vec<u8>, bool), ProtocolError> {
         self.validate()?;
-        let mut enc = Encoder::with_capacity(128);
-        write_version(&mut enc);
+        let layout = self.layout()?;
+        if layout.compact && !paging {
+            return Err(ProtocolError::InvalidPayload(
+                "compact history requires pages".into(),
+            ));
+        }
+        let mut enc = Encoder::with_capacity(layout.payload_bytes as usize);
+        if layout.compact {
+            enc.write_u16(organism_history::COMPACT_HISTORY_VERSION);
+        } else {
+            write_version(&mut enc);
+        }
         enc.write_u64(self.next_organism_id);
         enc.write_count_u32(
             self.components.len(),
@@ -432,34 +468,60 @@ impl OrganismStateV2 {
             enc.write_u64(component.id);
             write_u64_vec(&mut enc, &component.cells, "organism_cells")?;
             enc.write_u64(component.creation_tick);
-            write_u64_vec(&mut enc, &component.predecessors, "organism_predecessors")?;
+            if layout.compact {
+                organism_history::write(&mut enc, &component.predecessors)?;
+            } else {
+                write_u64_vec(&mut enc, &component.predecessors, "organism_predecessors")?;
+            }
         }
         enc.write_count_u32(self.edges.len(), V2_MAX_ORGANISM_EDGES, "organism_edges")?;
         for edge in &self.edges {
             enc.write_u64(edge.cell_a);
             enc.write_u64(edge.cell_b);
         }
-        Ok(enc.into_bytes())
+        debug_assert_eq!(enc.len() as u64, layout.payload_bytes);
+        Ok((enc.into_bytes(), layout.compact))
     }
 
     pub fn decode_payload(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        Self::decode_from_storage(bytes, false)
+    }
+
+    pub(super) fn decode_from_storage(bytes: &[u8], paged: bool) -> Result<Self, ProtocolError> {
+        largest_section_object(bytes.len() as u64)?;
         let mut dec = Decoder::new(bytes);
-        read_version(&mut dec)?;
+        let compact = match dec.read_u16()? {
+            V2_SCHEMA_VERSION => false,
+            organism_history::COMPACT_HISTORY_VERSION if paged => true,
+            version => return Err(ProtocolError::UnsupportedSnapshotSchemaVersion(version)),
+        };
+        if paged && !compact && bytes.len() as u64 <= crate::DEFAULT_MAX_RAW_OBJECT_BYTES {
+            return Err(ProtocolError::InvalidPayload(
+                "short paged organism state".into(),
+            ));
+        }
         let next_organism_id = dec.read_u64()?;
         let component_count =
             dec.read_count_u32(V2_MAX_ORGANISM_COMPONENTS, "organism_components")?;
-        dec.ensure_remaining(component_count.saturating_mul(16))?;
+        // Two IDs, two counts and at least one cell per component.
+        dec.ensure_remaining(component_count.saturating_mul(32))?;
         let mut components = Vec::with_capacity(component_count);
+        let mut total = 0;
         for _ in 0..component_count {
+            let id = dec.read_u64()?;
             components.push(OrganismComponentV2 {
-                id: dec.read_u64()?,
+                id,
                 cells: read_u64_vec(&mut dec, V2_MAX_CELLS, "organism_cells")?,
                 creation_tick: dec.read_u64()?,
-                predecessors: read_u64_vec(
-                    &mut dec,
-                    V2_MAX_ORGANISM_COMPONENTS,
-                    "organism_predecessors",
-                )?,
+                predecessors: if compact {
+                    organism_history::read(&mut dec, id, next_organism_id, &mut total)?
+                } else {
+                    read_u64_vec(
+                        &mut dec,
+                        V2_MAX_ORGANISM_COMPONENTS,
+                        "organism_predecessors",
+                    )?
+                },
             });
         }
         let edge_count = dec.read_count_u32(V2_MAX_ORGANISM_EDGES, "organism_edges")?;
@@ -478,6 +540,11 @@ impl OrganismStateV2 {
             edges,
         };
         value.validate()?;
+        if compact && !value.layout()?.compact {
+            return Err(ProtocolError::InvalidPayload(
+                "unnecessary compact history".into(),
+            ));
+        }
         Ok(value)
     }
 }

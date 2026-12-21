@@ -117,6 +117,8 @@ pub fn export_vgs_with_container(
 
     let mut records: Vec<(Digest, Vec<u8>)> = Vec::with_capacity(digests.len());
     let mut decompressed_bytes = 0u64;
+    let max_record_bytes =
+        (VGO_HEADER_LEN as u64).saturating_add(limits.object.max_compressed_bytes);
     for digest in &digests {
         // Fully verify the object payload before including its envelope.
         let object = repo.cas().get_object(digest)?;
@@ -127,6 +129,13 @@ pub fn export_vgs_with_container(
                 context: "vgs raw object bytes",
                 actual: object.raw_bytes,
                 limit: limits.object.max_uncompressed_bytes,
+            });
+        }
+        if object.stored_bytes > max_record_bytes {
+            return Err(PersistenceError::SizeLimitExceeded {
+                context: ".vgs record bytes",
+                actual: object.stored_bytes,
+                limit: max_record_bytes,
             });
         }
         decompressed_bytes = decompressed_bytes

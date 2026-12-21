@@ -213,10 +213,19 @@ impl ComponentTracker {
 
     /// Live edges count (undirected edges counted once).
     pub fn edge_count(&self) -> usize {
-        self.adjacency
-            .iter()
-            .map(|(cell, neighbors)| neighbors.iter().filter(|neighbor| *neighbor > cell).count())
-            .sum()
+        self.edges().count()
+    }
+
+    /// Iterates undirected edges once in ascending (smaller ID, larger ID) order.
+    pub fn edges(&self) -> impl Iterator<Item = (CellId, CellId)> {
+        // Both the adjacency map and its neighbor sets are ordered and unique.
+        self.adjacency.iter().flat_map(|(&cell, neighbors)| {
+            neighbors
+                .iter()
+                .copied()
+                .filter(move |&neighbor| cell < neighbor)
+                .map(move |neighbor| (cell, neighbor))
+        })
     }
 
     /// Returns `true` if removals are pending resolution.
@@ -706,21 +715,10 @@ impl ComponentTracker {
     /// snapshot reflects the last committed components (call
     /// [`ComponentTracker::resolve_removals`] first in simulation code).
     pub fn snapshot(&self) -> ComponentTrackerSnapshot {
-        let components: Vec<OrganismComponent> = self.components.values().cloned().collect();
-        let mut edges = Vec::new();
-        for (&cell, neighbors) in &self.adjacency {
-            for &neighbor in neighbors {
-                if cell < neighbor {
-                    edges.push((cell, neighbor));
-                }
-            }
-        }
-        edges.sort_unstable();
-        edges.dedup();
         ComponentTrackerSnapshot {
             next_organism_id: self.next_organism_id,
-            components,
-            edges,
+            components: self.components().cloned().collect(),
+            edges: self.edges().collect(),
         }
     }
 
@@ -742,6 +740,11 @@ impl ComponentTracker {
         }
         let mut max_live_raw = 0u64;
         for component in &components {
+            if component.id.raw() == 0 {
+                return Err(MorphogenesisError::InvalidSnapshot(
+                    "organism id 0 is reserved",
+                ));
+            }
             max_live_raw = max_live_raw.max(component.id.raw());
         }
         if snapshot.next_organism_id <= max_live_raw {
@@ -768,6 +771,11 @@ impl ComponentTracker {
             }
             component.predecessors.sort_unstable();
             component.predecessors.dedup();
+            if component.predecessors.first() == Some(&OrganismId(0)) {
+                return Err(MorphogenesisError::InvalidSnapshot(
+                    "predecessor id 0 is reserved",
+                ));
+            }
             if component.predecessors.binary_search(&component.id).is_ok() {
                 return Err(MorphogenesisError::InvalidSnapshot(
                     "component lists itself as predecessor",

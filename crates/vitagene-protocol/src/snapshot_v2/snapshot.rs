@@ -144,11 +144,12 @@ impl WorldSnapshotV2 {
             self.physics.logical_key(),
             self.physics.encode_payload()?,
         );
-        push_large(
-            &mut out,
-            ObjectKind::EvolutionState,
-            self.organisms.encode_payload()?,
-        )?;
+        let (history, compact) = self.organisms.encode_for_storage(paging)?;
+        if compact {
+            pages::split(&mut out, ObjectKind::EvolutionState, &history)?;
+        } else {
+            push_large(&mut out, ObjectKind::EvolutionState, history)?;
+        }
         Self::push_section(
             &mut out,
             ObjectKind::JournalSegment,
@@ -299,7 +300,10 @@ impl WorldSnapshotV2 {
                 )?
             };
             if paged
-                && kind != ObjectKind::SchedulerState
+                && !matches!(
+                    kind,
+                    ObjectKind::SchedulerState | ObjectKind::EvolutionState
+                )
                 && payload.len() as u64 <= DEFAULT_MAX_RAW_OBJECT_BYTES
             {
                 return Err(ProtocolError::InvalidPayload("short paged section".into()));
@@ -350,6 +354,12 @@ impl WorldSnapshotV2 {
                 }
                 ObjectKind::PhysicsState => {
                     decode_singleton!(physics, PhysicsStateV2, kind, "physics state")
+                }
+                ObjectKind::EvolutionState if paged => {
+                    let decoded = OrganismStateV2::decode_from_storage(payload, true)?;
+                    if organisms.replace(decoded).is_some() {
+                        return Err(ProtocolError::DuplicateEntry("organism state"));
+                    }
                 }
                 ObjectKind::EvolutionState => {
                     decode_singleton!(organisms, OrganismStateV2, kind, "organism state")
