@@ -4,12 +4,16 @@ use vitagene_world::WorldConfig;
 
 #[derive(Default)]
 struct Pool {
+    side: u8,
     partitions: u8,
     fail_call: Option<usize>,
     loads: Vec<Vec<u64>>,
 }
 
 impl RegionExecutor for Pool {
+    fn grid_side(&self) -> u8 {
+        self.side
+    }
     fn partitions(&self) -> u8 {
         self.partitions
     }
@@ -105,6 +109,59 @@ fn fixture(boundary: Boundary) -> (World, Vec<PhysicsBody>, BondStore) {
             .unwrap();
     }
     (world, bodies, bonds)
+}
+
+#[test]
+fn square_grid_finds_diagonal_contacts_and_torus_corners() {
+    for boundary in [Boundary::Toroidal, Boundary::Walled] {
+        for side in [3u8, 5, 7] {
+            let size = u32::from(side) * 8;
+            let world =
+                World::new(WorldConfig::new(size, size, Fx::ONE).with_boundary(boundary)).unwrap();
+            let mut bodies = Vec::new();
+            for y in 0..side {
+                for x in 0..side {
+                    for d in [1, 31] {
+                        bodies.push(PhysicsBody::new(
+                            CellId(bodies.len() as u64 + 1),
+                            Vec2::new(
+                                Fx::from_ratio(i64::from(x) * 32 + d, 4),
+                                Fx::from_ratio(i64::from(y) * 32 + d, 4),
+                            ),
+                            Fx::ONE,
+                            Fx::ONE,
+                        ));
+                    }
+                }
+            }
+            let mut local = bodies.clone();
+            let mut pool = Pool {
+                partitions: side * side,
+                side,
+                ..Default::default()
+            };
+            let config = PhysicsConfig {
+                solver_version: PHYSICS_SOLVER_VERSION_V2,
+                ..Default::default()
+            };
+            let expected =
+                step_physics_with_flow(&world, &mut local, &mut BondStore::new(), &config, Tick(1))
+                    .unwrap();
+            let report = step(
+                &world,
+                &mut bodies,
+                &mut BondStore::new(),
+                &config,
+                Tick(1),
+                &mut pool,
+            )
+            .unwrap();
+            assert!(report.contact_pairs > 0);
+            assert_eq!(report, expected);
+            assert_eq!(bodies, local);
+            assert!(pool.loads[0].iter().all(|n| *n == 2));
+        }
+    }
 }
 
 #[test]
@@ -259,7 +316,7 @@ fn wide_discs_and_sparse_contact_grids_keep_the_selected_solver_version() {
 fn thin_strips_include_only_local_samples_and_torus_neighbors() {
     let (world, bodies, _) = fixture(Boundary::Toroidal);
     let config = PhysicsConfig::default();
-    let plan = Plan::new(&world, &bodies, &config, Tick(1), 16).unwrap();
+    let plan = Plan::new(&world, &bodies, &config, Tick(1), 16, 0).unwrap();
     let first = &plan.groups[0];
     assert!(first.samples.contains_key(&CellId(1)));
     assert!(first.samples.contains_key(&CellId(2)));
@@ -302,7 +359,7 @@ fn regional_scheduler_matches_every_snapshot_and_recovers_from_a_bad_motion_repl
 fn resident_motion_keeps_body_order_and_replaces_exact_velocity_and_carries() {
     let (world, mut bodies, _) = fixture(Boundary::Toroidal);
     let config = PhysicsConfig::default();
-    let plan = Plan::new(&world, &bodies, &config, Tick(7), 2).unwrap();
+    let plan = Plan::new(&world, &bodies, &config, Tick(7), 2, 0).unwrap();
     let forces = vec![Vec2::new(Fx::ONE, Fx::from_ratio(-5, 3)); bodies.len()];
     for (worker, group) in plan.groups.iter().enumerate() {
         let request = plan.motion_task(worker, &bodies, &forces).unwrap().payload;
@@ -331,7 +388,7 @@ fn resident_motion_keeps_body_order_and_replaces_exact_velocity_and_carries() {
 fn resident_pairs_drop_ruptures_and_carry_sustained_strain() {
     let (world, bodies, mut bonds) = fixture(Boundary::Toroidal);
     let config = PhysicsConfig::default();
-    let mut plan = Plan::new(&world, &bodies, &config, Tick(7), 1).unwrap();
+    let mut plan = Plan::new(&world, &bodies, &config, Tick(7), 1, 0).unwrap();
     // Keep an overstrained bond alive for another step.
     bonds.get_mut(BondId(2)).unwrap().strain_ticks = 0;
     plan.groups[0].bonds = bonds

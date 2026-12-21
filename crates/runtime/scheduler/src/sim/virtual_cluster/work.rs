@@ -109,11 +109,21 @@ pub(in crate::sim) fn dispatch(
                 groups[usize::from(owner)].push(task);
             }
         }
-        Link::Regions(_) => {
+        Link::Regions(executor) => {
             let width = i64::from(world.width_cells()) * i64::from(world.cell_size().raw());
+            let height = i64::from(world.height_cells()) * i64::from(world.cell_size().raw());
             for task in tasks {
                 let x = i64::from(task.cells[0].position.x.raw());
-                groups[usize::from(crate::regions::owner_x(x, width, count as u8))].push(task);
+                let y = i64::from(task.cells[0].position.y.raw());
+                let slot = crate::regions::owner_xy(
+                    x,
+                    y,
+                    width,
+                    height,
+                    count as u8,
+                    executor.grid_side(),
+                );
+                groups[usize::from(slot)].push(task);
             }
         }
         Link::Remote(_, _) => {

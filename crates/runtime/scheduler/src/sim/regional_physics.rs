@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::regions::{
-    MAX_PAYLOAD_BYTES, MAX_REGIONS, RegionExecutor, RegionPhase, RegionTask, owner_x,
+    MAX_PAYLOAD_BYTES, MAX_REGIONS, RegionExecutor, RegionPhase, RegionTask, grid_owner, owner_xy,
 };
 use vitagene_physics::{
     Bond, BondBreakCause, BondRuptureEvent, PhysicsRemainders, PhysicsStepReport,
@@ -401,6 +401,7 @@ impl<'a> Plan<'a> {
         config: &'a PhysicsConfig,
         tick: Tick,
         partitions: u8,
+        side: u8,
     ) -> Result<Self, SimError> {
         config
             .validate()
@@ -417,6 +418,7 @@ impl<'a> Plan<'a> {
         let mut flows = vec![Vec2::ZERO; bodies.len()];
         let mut max_radius = Fx::ZERO;
         let width = i64::from(world.world_width().raw());
+        let height = i64::from(world.world_height().raw());
         let has_flow = world.flow().data().iter().any(|v| *v != Vec2::ZERO);
         for (i, body) in bodies.iter().enumerate() {
             if !body.alive {
@@ -432,28 +434,43 @@ impl<'a> Plan<'a> {
                 flows[i] = world.sample_flow(body.pos);
             }
             let x = i64::from(body.pos.x.raw());
-            owners[i] = usize::from(owner_x(x, width, partitions));
+            let y = i64::from(body.pos.y.raw());
+            owners[i] = usize::from(owner_xy(x, y, width, height, partitions, side));
             groups[owners[i]].owned.push(i);
         }
-        // Compare scaled coordinates so a fractional strip boundary cannot
-        // lose a pair to integer division. Include both torus seam images.
-        let scale = i64::from(partitions);
-        let period = width * scale;
+        // Test the halo independently on both axes, including diagonal
+        // neighbours and both images of each periodic seam.
+        let cols = if side == 0 { partitions } else { side };
+        let rows = side.max(1);
+        let overlaps = |p: i32, reach: i64, size: i64, part: u8, count: u8| {
+            let scale = i64::from(count);
+            let edge = i64::from(part) * size;
+            let point = i64::from(p) * scale;
+            let span = reach * scale;
+            let hit = |v: i64| v + span >= edge && v - span <= edge + size;
+            hit(point)
+                || (world.boundary() == Boundary::Toroidal
+                    && (hit(point - size * scale) || hit(point + size * scale)))
+        };
         for (&id, &index) in &live {
             let body = &bodies[index];
-            let x = i64::from(body.pos.x.raw()) * scale;
-            let reach = (i64::from(body.radius.raw()) + i64::from(max_radius.raw())) * scale;
-            for (worker, group) in groups.iter_mut().enumerate() {
-                if group.owned.is_empty() {
+            let reach = i64::from(body.radius.raw()) + i64::from(max_radius.raw());
+            for row in 0..rows {
+                if rows > 1 && !overlaps(body.pos.y.raw(), reach, height, row, rows) {
                     continue;
                 }
-                let edge = worker as i64 * width;
-                let intersects = |p: i64| p + reach >= edge && p - reach <= edge + width;
-                if intersects(x)
-                    || (world.boundary() == Boundary::Toroidal
-                        && (intersects(x - period) || intersects(x + period)))
-                {
-                    group.samples.insert(id, index);
+                for col in 0..cols {
+                    if overlaps(body.pos.x.raw(), reach, width, col, cols) {
+                        let slot = if side == 0 {
+                            col
+                        } else {
+                            grid_owner(col, row, side)
+                        };
+                        let group = &mut groups[usize::from(slot)];
+                        if !group.owned.is_empty() {
+                            group.samples.insert(id, index);
+                        }
+                    }
                 }
             }
         }
@@ -665,7 +682,14 @@ pub(super) fn step(
     tick: Tick,
     executor: &mut dyn RegionExecutor,
 ) -> Result<PhysicsStepReport, SimError> {
-    let mut plan = Plan::new(world, bodies, config, tick, executor.partitions())?;
+    let mut plan = Plan::new(
+        world,
+        bodies,
+        config,
+        tick,
+        executor.partitions(),
+        executor.grid_side(),
+    )?;
     let mut report = PhysicsStepReport {
         tick,
         body_count: bodies.len() as u32,

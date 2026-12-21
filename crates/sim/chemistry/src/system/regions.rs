@@ -1,4 +1,4 @@
-//! Exact finite-volume updates for vertical strips of a field grid.
+//! Exact finite-volume updates for vertical strips and rectangular field tiles.
 //! The scheduler owns transport. This module owns only geometry and arithmetic.
 
 use vitagene_core::{Fx, Vec2};
@@ -24,7 +24,7 @@ pub struct Flux {
     pub advection: i32,
 }
 
-/// A full-height strip. No global field buffers are allocated by the worker.
+/// A local strip. No global field buffers are allocated by the worker.
 pub struct Strip<'a> {
     pub world_width: u32,
     pub height: u32,
@@ -86,34 +86,68 @@ impl Layer<'_> {
     /// Transfer from column x-1 to x. At x=0 both the last and first
     /// strip use this same value. Walls and one-column worlds have no seam.
     pub fn seam(&self, x: u32, world: &World, strength: Fx) -> Vec<Flux> {
+        self.faces(x..x, 0..world.height_cells(), world, strength)
+    }
+
+    /// Face order is left (top to bottom), then top (left to right).
+    /// Full-height strips have no external top/bottom edges.
+    pub fn faces(
+        &self,
+        xs: std::ops::Range<u32>,
+        ys: std::ops::Range<u32>,
+        world: &World,
+        strength: Fx,
+    ) -> Vec<Flux> {
         let width = world.width_cells() as usize;
         let height = world.height_cells() as usize;
-        if width == 1 || (x == 0 && world.config().boundary == Boundary::Walled) {
-            return vec![Flux::default(); height];
+        let walled = world.config().boundary == Boundary::Walled;
+        let flux = |a: usize, b: usize, velocity| {
+            // Each transfer fits i32: diffusion is bounded by (max - min) / 4,
+            // advection by the positive donor amount.
+            Flux {
+                diffusion: diffusion_flux(
+                    self.current[a],
+                    self.current[b],
+                    self.rates.diffusion_rate,
+                ) as i32,
+                advection: advection_flux(self.current[a], self.current[b], velocity, strength)
+                    as i32,
+            }
+        };
+        let x = xs.start as usize;
+        let y = ys.start as usize;
+        let mut faces = Vec::with_capacity(ys.len() + if ys.len() < height { xs.len() } else { 0 });
+        for row in ys.clone() {
+            let a = row as usize * width + (x + width - 1) % width;
+            let b = row as usize * width + x;
+            faces.push(if width == 1 || (x == 0 && walled) {
+                Flux::default()
+            } else {
+                flux(a, b, world.flow().data()[a].x)
+            });
         }
-        let x = x as usize;
-        (0..height)
-            .map(|row| {
-                let a = row * width + (x + width - 1) % width;
-                let b = row * width + x;
-                // Each transfer fits i32: diffusion is bounded by (max - min) / 4,
-                // advection by the positive donor amount.
-                Flux {
-                    diffusion: diffusion_flux(
-                        self.current[a],
-                        self.current[b],
-                        self.rates.diffusion_rate,
-                    ) as i32,
-                    advection: advection_flux(
-                        self.current[a],
-                        self.current[b],
-                        world.flow().data()[a].x,
-                        strength,
-                    ) as i32,
-                }
-            })
-            .collect()
+        if ys.len() < height {
+            for col in xs {
+                let a = ((y + height - 1) % height) * width + col as usize;
+                let b = y * width + col as usize;
+                faces.push(if y == 0 && walled {
+                    Flux::default()
+                } else {
+                    flux(a, b, world.flow().data()[a].y)
+                });
+            }
+        }
+        faces
     }
+}
+
+struct Faces<'a> {
+    y: u32,
+    world_height: u32,
+    left: &'a [Flux],
+    right: &'a [Flux],
+    top: &'a [Flux],
+    bottom: &'a [Flux],
 }
 
 impl Strip<'_> {
@@ -125,6 +159,25 @@ impl Strip<'_> {
         left: &[Flux],
         right: &[Flux],
     ) -> Result<Output, &'static str> {
+        self.solve_region(current, rates, 0, self.height, left, right)
+    }
+
+    /// The two face sets carry left/top and right/bottom respectively.
+    pub fn solve_region(
+        &self,
+        current: &[Fx],
+        rates: SignalChannelRate,
+        y: u32,
+        world_height: u32,
+        incoming: &[Flux],
+        outgoing: &[Flux],
+    ) -> Result<Output, &'static str> {
+        let face_len = self.height as usize
+            + if self.height < world_height {
+                self.width as usize
+            } else {
+                0
+            };
         let size = (self.width as usize)
             .checked_mul(self.height as usize)
             .ok_or("strip size overflow")?;
@@ -136,8 +189,10 @@ impl Strip<'_> {
                 .checked_add(self.width)
                 .is_none_or(|end| end > self.world_width)
             || current.len() != size
-            || left.len() != self.height as usize
-            || right.len() != left.len()
+            || y.checked_add(self.height)
+                .is_none_or(|end| end > world_height)
+            || incoming.len() != face_len
+            || outgoing.len() != face_len
             || self.strength.is_positive() && self.flow.len() != size
             || [self.strength, rates.diffusion_rate, rates.decay_rate]
                 .iter()
@@ -145,12 +200,21 @@ impl Strip<'_> {
         {
             return Err("invalid field strip");
         }
+        let (left, top) = incoming.split_at(self.height as usize);
+        let (right, bottom) = outgoing.split_at(self.height as usize);
+        let faces = Faces {
+            y,
+            world_height,
+            left,
+            right,
+            top,
+            bottom,
+        };
         let mut values = current.to_vec();
         if rates.diffusion_rate.is_positive() {
             self.visit(
                 &mut values,
-                left,
-                right,
+                &faces,
                 |f| f.diffusion,
                 |a, b, _| diffusion_flux(current[a], current[b], rates.diffusion_rate),
             );
@@ -158,8 +222,7 @@ impl Strip<'_> {
         if self.strength.is_positive() {
             self.visit(
                 &mut values,
-                left,
-                right,
+                &faces,
                 |f| f.advection,
                 |a, b, horizontal| {
                     let v = if horizontal {
@@ -187,8 +250,7 @@ impl Strip<'_> {
     fn visit(
         &self,
         next: &mut [Fx],
-        left: &[Flux],
-        right: &[Flux],
+        faces: &Faces<'_>,
         select: impl Fn(Flux) -> i32,
         edge: impl Fn(usize, usize, bool) -> i64,
     ) {
@@ -198,13 +260,33 @@ impl Strip<'_> {
         let incoming = |next: &mut [Fx], y: u32| {
             add_raw_sat(
                 &mut next[y as usize * width],
-                i64::from(select(left[y as usize])),
+                i64::from(select(faces.left[y as usize])),
             );
         };
         let before_chunk = self.x > 0 && self.x.is_multiple_of(chunk);
         let after_chunk = self.x == 0 && self.world_width > chunk;
-        for top in (0..self.height).step_by(chunk as usize) {
-            let bottom = top.saturating_add(chunk).min(self.height);
+        // A top seam originates in either the preceding chunk row, the same
+        // chunk or the last row of the torus. Its position relative to the
+        // left seam matters at corners with saturated intermediate sums.
+        let from_above = |next: &mut [Fx], start: u32, stop: u32| {
+            for x in start - self.x..stop - self.x {
+                add_raw_sat(
+                    &mut next[x as usize],
+                    i64::from(select(faces.top[x as usize])),
+                );
+            }
+        };
+        let split_y = !faces.top.is_empty();
+        let prior_row = faces.y > 0 && faces.y.is_multiple_of(chunk);
+        let final_row = faces.y == 0 && faces.world_height > chunk;
+        if prior_row {
+            from_above(next, self.x, end);
+        }
+        let mut top = 0;
+        while top < self.height {
+            let bottom = top
+                .saturating_add(chunk - (faces.y + top) % chunk)
+                .min(self.height);
             if before_chunk {
                 for y in top..bottom {
                     incoming(next, y);
@@ -213,6 +295,9 @@ impl Strip<'_> {
             let mut start = self.x;
             while start < end {
                 let stop = start.saturating_add(chunk - start % chunk).min(end);
+                if top == 0 && faces.y > 0 && !prior_row {
+                    from_above(next, start, stop);
+                }
                 for y in top..bottom {
                     let row = y as usize * width;
                     if start == self.x && self.x != 0 && !before_chunk {
@@ -223,11 +308,13 @@ impl Strip<'_> {
                         let x = (gx - self.x) as usize;
                         let a = row + x;
                         if x + 1 == width {
-                            add_raw_sat(&mut next[a], -i64::from(select(right[y as usize])));
+                            add_raw_sat(&mut next[a], -i64::from(select(faces.right[y as usize])));
                         } else {
                             apply_flux(next, a, a + 1, edge(a, a + 1, true));
                         }
-                        if let Some(ny) = down {
+                        if split_y && y + 1 == self.height {
+                            add_raw_sat(&mut next[a], -i64::from(select(faces.bottom[x])));
+                        } else if let Some(ny) = down {
                             let b = ny as usize * width + x;
                             apply_flux(next, a, b, edge(a, b, false));
                         }
@@ -236,6 +323,9 @@ impl Strip<'_> {
                         incoming(next, y);
                     }
                 }
+                if split_y && faces.y == 0 && !final_row {
+                    from_above(next, start, stop);
+                }
                 start = stop;
             }
             if after_chunk {
@@ -243,6 +333,10 @@ impl Strip<'_> {
                     incoming(next, y);
                 }
             }
+            top = bottom;
+        }
+        if split_y && final_row {
+            from_above(next, self.x, end);
         }
     }
 }

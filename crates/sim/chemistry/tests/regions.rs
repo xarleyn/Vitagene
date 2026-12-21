@@ -61,29 +61,46 @@ fn regional_fields_preserve_reference_saturation_order_for_every_cut() {
             for x in 0..width {
                 for end in x + 1..=width {
                     let flow = extract(world.flow().data(), width, x, end);
-                    let strip = Strip {
-                        world_width: width,
-                        height,
-                        chunk_size,
-                        boundary,
-                        x,
-                        width: end - x,
-                        strength,
-                        flow: &flow,
-                    };
-                    let result = strip
-                        .solve(
-                            &extract(layer.current, width, x, end),
-                            layer.rates,
-                            &layer.seam(x, &world, strength),
-                            &layer.seam(end % width, &world, strength),
-                        )
-                        .unwrap();
-                    assert_eq!(
-                        result.values,
-                        extract(reference.fields().current(field), width, x, end),
-                        "boundary={boundary:?} chunk={chunk_size} x={x}..{end}"
-                    );
+                    let current = extract(layer.current, width, x, end);
+                    let expected = extract(reference.fields().current(field), width, x, end);
+                    let right = layer.seam(end % width, &world, strength);
+                    for y in 0..height {
+                        for bottom in y + 1..=height {
+                            let owned = (y * (end - x)) as usize..(bottom * (end - x)) as usize;
+                            let strip = Strip {
+                                world_width: width,
+                                height: bottom - y,
+                                chunk_size,
+                                boundary,
+                                x,
+                                width: end - x,
+                                strength,
+                                flow: &flow[owned.clone()],
+                            };
+                            let incoming = layer.faces(x..end, y..bottom, &world, strength);
+                            let mut outgoing = right[y as usize..bottom as usize].to_vec();
+                            if bottom - y < height {
+                                let row = bottom % height;
+                                outgoing.extend_from_slice(
+                                    &layer.faces(x..end, row..row + 1, &world, strength)[1..],
+                                );
+                            }
+                            let result = strip
+                                .solve_region(
+                                    &current[owned.clone()],
+                                    layer.rates,
+                                    y,
+                                    height,
+                                    &incoming,
+                                    &outgoing,
+                                )
+                                .unwrap();
+                            assert_eq!(
+                                result.values, expected[owned],
+                                "boundary={boundary:?} chunk={chunk_size} x={x}..{end} y={y}..{bottom}"
+                            );
+                        }
+                    }
                 }
             }
         }

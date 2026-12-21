@@ -161,7 +161,7 @@ pub(in crate::sim) fn execute_payload(
     let mut dec = Decoder::new(payload);
     check(
         tick > 0
-            && worker < MAX_WORKERS
+            && worker < crate::regions::MAX_REGIONS
             && dec.read_bytes(REQUEST.len())? == REQUEST
             && dec.read_u64()? == tick
             && dec.read_u8()? == worker,
@@ -317,7 +317,7 @@ fn project(request: &[u8], reply: &[u8]) -> Result<Vec<u8>, SimError> {
     check(
         input.read_bytes(REQUEST.len())? == REQUEST
             && input.read_u64()? != 0
-            && input.read_u8()? < MAX_WORKERS
+            && input.read_u8()? < crate::regions::MAX_REGIONS
             && output.read_bytes(REPLY.len())? == REPLY
             && output.read_bytes(blake3::OUT_LEN)? == blake3::hash(request).as_bytes(),
         "invalid VM base identity",
