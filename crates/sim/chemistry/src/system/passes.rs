@@ -5,13 +5,13 @@ use vitagene_world::{Boundary, WorldConfig};
 
 const ONE_RAW: i64 = 1 << 16;
 
-fn add_raw_sat(target: &mut Fx, delta: i64) {
+pub(super) fn add_raw_sat(target: &mut Fx, delta: i64) {
     let sum = target.raw() as i64 + delta;
     *target = Fx::from_raw(sum.clamp(i32::MIN as i64, i32::MAX as i64) as i32);
 }
 
 /// Applies `flux` from cell `a` to cell `b` (`a -= flux`, `b += flux`).
-fn apply_flux(next: &mut [Fx], a: usize, b: usize, flux: i64) {
+pub(super) fn apply_flux(next: &mut [Fx], a: usize, b: usize, flux: i64) {
     add_raw_sat(&mut next[a], -flux);
     add_raw_sat(&mut next[b], flux);
 }
@@ -26,7 +26,7 @@ fn right_neighbor(x: u32, width: u32, boundary: Boundary) -> Option<u32> {
     }
 }
 
-fn down_neighbor(y: u32, height: u32, boundary: Boundary) -> Option<u32> {
+pub(super) fn down_neighbor(y: u32, height: u32, boundary: Boundary) -> Option<u32> {
     if y + 1 < height {
         Some(y + 1)
     } else if boundary == Boundary::Toroidal && height > 1 {
@@ -34,6 +34,12 @@ fn down_neighbor(y: u32, height: u32, boundary: Boundary) -> Option<u32> {
     } else {
         None
     }
+}
+
+#[inline]
+pub(super) fn diffusion_flux(a: Fx, b: Fx, alpha: Fx) -> i64 {
+    let diff = i64::from(a.raw()) - i64::from(b.raw());
+    ((diff as i128 * i128::from(alpha.raw())) / (4 * ONE_RAW as i128)) as i64
 }
 
 pub(super) fn diffuse_channel(
@@ -46,35 +52,25 @@ pub(super) fn diffuse_channel(
     let height_cells = world_config.height_cells;
     let width = width_cells as usize;
     let boundary = world_config.boundary;
-    let alpha_raw = alpha.raw() as i128;
-    let divisor = 4 * ONE_RAW as i128;
 
     for rect in world_config.iter_chunks() {
         for y in rect.y0..rect.y1() {
             let row = y as usize * width;
             for x in rect.x0..rect.x1() {
                 let i = row + x as usize;
-                let a_raw = current[i].raw() as i64;
-
                 if let Some(nx) = right_neighbor(x, width_cells, boundary) {
                     let j = row + nx as usize;
-                    let diff = a_raw - current[j].raw() as i64;
-                    if diff != 0 {
-                        let flux = ((diff as i128 * alpha_raw) / divisor) as i64;
-                        if flux != 0 {
-                            apply_flux(next, i, j, flux);
-                        }
+                    let flux = diffusion_flux(current[i], current[j], alpha);
+                    if flux != 0 {
+                        apply_flux(next, i, j, flux);
                     }
                 }
 
                 if let Some(ny) = down_neighbor(y, height_cells, boundary) {
                     let j = ny as usize * width + x as usize;
-                    let diff = a_raw - current[j].raw() as i64;
-                    if diff != 0 {
-                        let flux = ((diff as i128 * alpha_raw) / divisor) as i64;
-                        if flux != 0 {
-                            apply_flux(next, i, j, flux);
-                        }
+                    let flux = diffusion_flux(current[i], current[j], alpha);
+                    if flux != 0 {
+                        apply_flux(next, i, j, flux);
                     }
                 }
             }
@@ -94,6 +90,16 @@ fn transfer_amount(coeff_raw: i64, donor_raw: i64) -> i64 {
     amount.clamp(0, donor_raw)
 }
 
+#[inline]
+pub(super) fn advection_flux(a: Fx, b: Fx, velocity: Fx, strength: Fx) -> i64 {
+    let coeff = advect_coeff_raw(velocity, i64::from(strength.raw()));
+    if coeff < 0 {
+        -transfer_amount(-coeff, i64::from(b.raw()))
+    } else {
+        transfer_amount(coeff, i64::from(a.raw()))
+    }
+}
+
 pub(super) fn advect_channel(
     current: &[Fx],
     next: &mut [Fx],
@@ -105,7 +111,6 @@ pub(super) fn advect_channel(
     let height_cells = world_config.height_cells;
     let width = width_cells as usize;
     let boundary = world_config.boundary;
-    let strength_raw = strength.raw() as i64;
 
     for rect in world_config.iter_chunks() {
         for y in rect.y0..rect.y1() {
@@ -115,33 +120,17 @@ pub(super) fn advect_channel(
 
                 if let Some(nx) = right_neighbor(x, width_cells, boundary) {
                     let j = row + nx as usize;
-                    let coeff = advect_coeff_raw(flow[i].x, strength_raw);
-                    if coeff > 0 {
-                        let amount = transfer_amount(coeff, current[i].raw() as i64);
-                        if amount > 0 {
-                            apply_flux(next, i, j, amount);
-                        }
-                    } else if coeff < 0 {
-                        let amount = transfer_amount(-coeff, current[j].raw() as i64);
-                        if amount > 0 {
-                            apply_flux(next, j, i, amount);
-                        }
+                    let flux = advection_flux(current[i], current[j], flow[i].x, strength);
+                    if flux != 0 {
+                        apply_flux(next, i, j, flux);
                     }
                 }
 
                 if let Some(ny) = down_neighbor(y, height_cells, boundary) {
                     let j = ny as usize * width + x as usize;
-                    let coeff = advect_coeff_raw(flow[i].y, strength_raw);
-                    if coeff > 0 {
-                        let amount = transfer_amount(coeff, current[i].raw() as i64);
-                        if amount > 0 {
-                            apply_flux(next, i, j, amount);
-                        }
-                    } else if coeff < 0 {
-                        let amount = transfer_amount(-coeff, current[j].raw() as i64);
-                        if amount > 0 {
-                            apply_flux(next, j, i, amount);
-                        }
+                    let flux = advection_flux(current[i], current[j], flow[i].y, strength);
+                    if flux != 0 {
+                        apply_flux(next, i, j, flux);
                     }
                 }
             }

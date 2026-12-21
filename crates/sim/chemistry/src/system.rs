@@ -18,6 +18,8 @@
 
 mod driver;
 mod passes;
+#[cfg(feature = "virtual-cluster")]
+pub mod regions;
 mod update;
 
 pub use driver::Chemistry;
