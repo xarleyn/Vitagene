@@ -3,7 +3,7 @@ use super::*;
 use std::net::{SocketAddr, UdpSocket as StdSocket};
 use tokio::net::UdpSocket;
 
-const VERSION: &[u8] = b"Vitagene LAN 2";
+const VERSION: &[u8] = b"Vitagene LAN 3";
 const PROBE_SIZE: usize = 768;
 // Read the entire IPv4 datagram before enforcing the much smaller protocol
 // limit. On Windows a truncated datagram could otherwise end discovery.

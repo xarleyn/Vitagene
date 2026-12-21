@@ -148,13 +148,14 @@ impl Peer {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Slot {
     pub peer: Option<Peer>,
     pub backup: Meter,
 }
 
 struct Assignment {
+    side: u8,
     local: Meter,
     slots: Vec<Slot>,
     world: Option<RegionWorld>,
@@ -174,6 +175,7 @@ pub(super) fn assignment(
         return None;
     }
     Some(Box::new(Assignment {
+        side: state.view.grid_side,
         local: state.local.clone(),
         slots: state.slots.clone(),
         world,
@@ -205,6 +207,10 @@ impl Assignment {
 }
 
 impl RegionExecutor for Assignment {
+    fn grid_side(&self) -> u8 {
+        self.side
+    }
+
     fn partitions(&self) -> u8 {
         self.slots.len() as u8 + 1
     }

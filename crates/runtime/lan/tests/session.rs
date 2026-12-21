@@ -147,9 +147,10 @@ fn helper_process() {
     let mut barrier = String::new();
     assert_eq!(std::io::stdin().read_line(&mut barrier).unwrap(), 0);
     let view = helper.snapshot();
-    assert_eq!(view.tick, 12);
+    let grid = std::env::var_os("VITAGENE_LAN_TEST_GRID").is_some();
+    assert_eq!(view.tick, if grid { 6 } else { 12 });
     let node = &view.nodes[0];
-    assert!((2..=3).contains(&node.region));
+    assert!((2..=if grid { 9 } else { 3 }).contains(&node.region));
     assert!(node.resident_bytes > 0 && node.total_updates > node.total_syncs);
 }
 
@@ -197,12 +198,14 @@ impl RegionExecutor for Traffic<'_> {
     }
 }
 
-#[test]
-fn two_remote_processes_share_the_live_world_across_all_three_phases() {
-    let (main, view) = host();
+fn processes(view: &LanSnapshot, count: usize) -> Vec<std::process::Child> {
     let mut children = Vec::new();
-    for _ in 0..2 {
-        let mut child = Command::new(std::env::current_exe().unwrap())
+    for _ in 0..count {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        if count == 8 {
+            command.env("VITAGENE_LAN_TEST_GRID", "1");
+        }
+        let mut child = command
             .env("VITAGENE_LAN_TEST_CHILD", "1")
             .args(["--exact", "helper_process", "--nocapture"])
             .stdin(Stdio::piped())
@@ -217,6 +220,95 @@ fn two_remote_processes_share_the_live_world_across_all_three_phases() {
         .unwrap();
         children.push(child);
     }
+    children
+}
+
+#[test]
+fn eight_processes_surround_the_host_and_keep_the_expanded_world_after_disconnect() {
+    check_expanded_session(default_genesis_simulation().unwrap(), false);
+}
+
+#[test]
+#[ignore = "nine processes and full desktop snapshots up to 1792×1792"]
+fn desktop_world_keeps_the_same_helper_when_more_rings_are_added() {
+    check_expanded_session(desktop_living_simulation().unwrap(), true);
+}
+
+fn check_expanded_session(mut sim: vitagene_scheduler::Simulation, grow: bool) {
+    let (main, view) = host();
+    assert_eq!(main.start_expansion(), Some(1));
+    assert!(main.start_expansion().is_none());
+    sim.expand_ring(1).unwrap();
+    main.set_territory(3);
+    main.finish_expansion(None);
+    let initial = main.snapshot();
+    assert_eq!(initial.grid_side, 3);
+    assert_eq!(initial.nodes.len(), 9);
+    assert!(initial.nodes.iter().all(|node| node.local));
+    let children = processes(&view, 8);
+    wait(&main, |s| s.nodes.iter().filter(|n| !n.local).count() == 8);
+    let snapshot = |s: &vitagene_scheduler::Simulation| {
+        s.to_snapshot_v2_complete(vitagene_scheduler::HOST_WORLD_ID)
+            .unwrap()
+    };
+    let mut reference = vitagene_scheduler::Simulation::from_snapshot_v2(&snapshot(&sim)).unwrap();
+    for _ in 0..6 {
+        let mut plan = main.begin_tick().unwrap();
+        assert_eq!((plan.grid_side(), plan.partitions()), (3, 9));
+        sim.step_regions(plan.as_mut()).unwrap();
+        reference.step().unwrap();
+        assert_eq!(sim.state_hash(), reference.state_hash());
+        assert_eq!(snapshot(&sim), snapshot(&reference));
+    }
+    let nodes = main.snapshot().nodes;
+    assert!(nodes[usize::from(vitagene_lan::grid_owner(1, 1, 3))].local);
+    assert!(
+        nodes[1..]
+            .iter()
+            .all(|n| !n.local && n.total_updates > 0 && n.resident_bytes > 0)
+    );
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+    let recovered = wait(&main, |s| s.nodes.iter().all(|n| n.local));
+    assert_eq!(recovered.nodes.len(), 9);
+    assert!(main.begin_tick().is_none());
+    sim.step().unwrap();
+    reference.step().unwrap();
+    assert_eq!(snapshot(&sim), snapshot(&reference));
+    let _worker = join(view.address, view.code, true);
+    wait(&main, |s| s.nodes.iter().filter(|n| !n.local).count() == 1);
+    let mut plan = main.begin_tick().unwrap();
+    sim.step_regions(plan.as_mut()).unwrap();
+    reference.step().unwrap();
+    assert_eq!(snapshot(&sim), snapshot(&reference));
+    if grow {
+        for side in [3u8, 5] {
+            let before = main.snapshot().nodes[1].clone();
+            assert!(!before.local);
+            assert_eq!(main.start_expansion(), Some(side));
+            sim.expand_ring(side).unwrap();
+            reference.expand_ring(side).unwrap();
+            main.set_territory(side + 2);
+            main.finish_expansion(None);
+            let mut plan = main.begin_tick().unwrap();
+            assert_eq!(plan.grid_side(), side + 2);
+            assert_eq!(plan.partitions(), (side + 2).pow(2));
+            sim.step_regions(plan.as_mut()).unwrap();
+            reference.step().unwrap();
+            assert_eq!(snapshot(&sim), snapshot(&reference));
+            let owner = &main.snapshot().nodes[1];
+            assert!(!owner.local);
+            assert_eq!((owner.region, &owner.name), (before.region, &before.name));
+            assert!(owner.total_syncs > before.total_syncs);
+        }
+    }
+}
+
+#[test]
+fn two_remote_processes_share_the_live_world_across_all_three_phases() {
+    let (main, view) = host();
+    let children = processes(&view, 2);
     wait(&main, |s| s.nodes.len() == 3);
     let mut reference = desktop_living_simulation().unwrap();
     let mut sim = desktop_living_simulation().unwrap();

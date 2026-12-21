@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
+pub use vitagene_scheduler::regions::{MAX_GRID_SIDE, grid_owner};
 use vitagene_scheduler::regions::{RegionExecutor, RegionSource, RegionWorld};
 
 pub const DISCOVERY_PORT: u16 = 47382;
@@ -33,6 +34,41 @@ struct State {
 }
 
 impl State {
+    fn capacity(&self) -> usize {
+        match self.view.grid_side {
+            0 if self.view.expanding => 8,
+            0 => usize::from(vitagene_scheduler::regions::MAX_STRIPS) - 1,
+            side => usize::from(side).pow(2) - 1,
+        }
+    }
+
+    fn set_grid(&mut self, side: u8) {
+        let grid = match side {
+            3 | 5 | 7 => side,
+            _ => 0,
+        };
+        if self.view.grid_side == grid {
+            return;
+        }
+        let previous = self.view.grid_side;
+        self.view.grid_side = grid;
+        self.committed = None;
+        self.view.tick = 0;
+        if grid == 0 || previous == 0 {
+            self.slots
+                .retain(|s| s.peer.as_ref().is_some_and(executor::Peer::online));
+        }
+        let cap = self.capacity();
+        if self.slots.len() > cap {
+            for slot in self.slots.drain(cap..) {
+                if let Some(peer) = slot.peer {
+                    peer.disconnect();
+                }
+            }
+        }
+        self.reap();
+    }
+
     fn reap(&mut self) -> usize {
         let mut active = 0;
         for slot in &mut self.slots {
@@ -43,17 +79,26 @@ impl State {
             }
         }
         if active == 0 {
-            self.slots.clear();
+            if self.view.grid_side == 0 || self.view.mode != LanMode::Hosting {
+                self.slots.clear();
+            }
             self.committed = None;
             if self.view.mode == LanMode::Hosting {
                 self.view.tick = 0;
             }
         }
+        if self.view.grid_side != 0 && self.view.mode == LanMode::Hosting {
+            self.slots
+                .resize_with(self.capacity(), executor::Slot::default);
+        }
         active
     }
 
     fn admit(&mut self, peer: executor::Peer) {
-        self.reap();
+        if self.reap() >= self.capacity() {
+            peer.disconnect();
+            return;
+        }
         let slot = executor::Slot {
             peer: Some(peer),
             backup: executor::Meter::default(),
@@ -95,7 +140,9 @@ impl State {
         for peer in self.slots.iter().filter_map(|s| s.peer.as_ref()) {
             peer.disconnect();
         }
+        let side = self.view.grid_side;
         *self = Self::default();
+        self.view.grid_side = side;
     }
 }
 
@@ -138,6 +185,9 @@ pub enum LanMode {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct LanSnapshot {
+    pub grid_side: u8,
+    pub expanding: bool,
+    pub expansion_error: Option<String>,
     pub mode: LanMode,
     pub code: String,
     pub address: String,
@@ -193,6 +243,32 @@ impl Default for Client {
 }
 
 impl Client {
+    pub fn start_expansion(&self) -> Option<u8> {
+        let mut state = self.shared.lock().unwrap();
+        if state.view.expanding || state.view.mode != LanMode::Hosting {
+            return None;
+        }
+        state.view.expansion_error = None;
+        let side = state.view.grid_side.max(1);
+        if side >= MAX_GRID_SIDE {
+            state.view.expansion_error = Some("Достигнут предел размера сетки".into());
+            return None;
+        }
+        if state.reap() >= usize::from(side + 2).pow(2) {
+            state.view.expansion_error =
+                Some("Перед переходом на 3×3 оставьте до восьми помощников".into());
+            return None;
+        }
+        state.view.expanding = true;
+        Some(side)
+    }
+
+    pub fn finish_expansion(&self, error: Option<String>) {
+        let mut state = self.shared.lock().unwrap();
+        state.view.expanding = false;
+        state.view.expansion_error = error;
+    }
+
     pub fn new(address: SocketAddrV4) -> Self {
         Self {
             address,
@@ -231,6 +307,10 @@ impl Client {
 }
 
 impl RegionSource for Client {
+    fn set_territory(&self, side: u8) {
+        self.shared.lock().unwrap().set_grid(side);
+    }
+
     fn begin_tick(&self) -> Option<Box<dyn RegionExecutor>> {
         self.commands.get()?;
         executor::assignment(&self.shared, None)

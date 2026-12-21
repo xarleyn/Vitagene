@@ -7,10 +7,13 @@ use quinn::{
     },
 };
 use tokio::{net::UdpSocket, task::JoinSet, time::timeout};
-use vitagene_scheduler::regions::MAX_REGIONS;
 
 const DNS_NAME: &str = "vitagene.local";
 const HANDSHAKE: Duration = Duration::from_secs(8);
+// Reclaim a slot even while the world is paused if the helper exits without
+// delivering its final QUIC close packet. Active jobs have a separate deadline.
+const PEER_IDLE: Duration = Duration::from_secs(8);
+const HEARTBEAT: Duration = Duration::from_secs(2);
 const MAX_ATTEMPTS: u32 = 12;
 const CODE_LEN: usize = 8;
 
@@ -25,7 +28,8 @@ fn endpoint(address: SocketAddrV4) -> Result<(Endpoint, Vec<u8>)> {
     transport
         .max_concurrent_uni_streams(0u32.into())
         .max_concurrent_bidi_streams(1u32.into())
-        .keep_alive_interval(Some(Duration::from_secs(5)));
+        .max_idle_timeout(Some(PEER_IDLE.try_into().expect("bounded QUIC timeout")))
+        .keep_alive_interval(Some(HEARTBEAT));
     config.transport_config(Arc::new(transport));
     let endpoint = Endpoint::server(config, address.into()).map_err(|e| e.to_string())?;
     Ok((endpoint, certificate.to_vec()))
@@ -84,8 +88,11 @@ async fn host(address: SocketAddrV4, shared: Shared) -> Result<()> {
                     window = Instant::now();
                     attempts = 0;
                 }
-                let active = shared.lock().unwrap().reap();
-                if active + pending.len() >= usize::from(MAX_REGIONS) - 1 || attempts >= MAX_ATTEMPTS {
+                let full = {
+                    let mut state = shared.lock().unwrap();
+                    state.reap() + pending.len() >= state.capacity()
+                };
+                if full || attempts >= MAX_ATTEMPTS {
                     incoming.refuse();
                     continue;
                 }
