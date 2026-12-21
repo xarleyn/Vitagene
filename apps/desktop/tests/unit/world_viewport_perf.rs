@@ -293,6 +293,88 @@ fn criterion_living_corona_ticks() {
     group.finish();
 }
 
+/// Identical observation window. Setup, restoration and rendering are excluded.
+#[test]
+#[ignore = "Criterion benchmark. Run separately with --release --ignored --nocapture"]
+fn criterion_mending_corona_ticks() {
+    use crate::scenario_launch::{PreparedScenarioLaunch, StartupOptions};
+    let mut criterion = Criterion::default()
+        .sample_size(20)
+        .warm_up_time(Duration::from_secs(1))
+        .measurement_time(Duration::from_secs(5))
+        .without_plots();
+    let mut group = criterion.benchmark_group("corona_ticks_120_to_720");
+    for (name, preset) in [
+        ("G27", "--living-corona"),
+        ("G28", "--mending-corona"),
+        ("G28_wounded", "--mending-demo"),
+        ("G29", "--pulse-corona"),
+        ("G29_wounded", "--pulse-demo"),
+    ] {
+        let plan =
+            PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args([preset]))
+                .unwrap();
+        group.bench_function(name, |b| {
+            b.iter_batched_ref(
+                || {
+                    let mut sim = plan.build_simulation().unwrap();
+                    sim.run_ticks(120 - sim.tick().get()).unwrap();
+                    sim
+                },
+                |sim| {
+                    sim.run_ticks(600).unwrap();
+                    black_box(sim.counters().transfers)
+                },
+                criterion::BatchSize::SmallInput,
+            );
+        });
+    }
+    group.finish();
+}
+
+/// Identical wound, camera and membrane. Only the captured transfers differ.
+#[test]
+#[ignore = "Criterion benchmark. Run separately with --release --ignored --nocapture"]
+fn criterion_pulse_frame() {
+    let mut app = TestApp::new();
+    let mut criterion = Criterion::default()
+        .sample_size(20)
+        .warm_up_time(Duration::from_secs(1))
+        .measurement_time(Duration::from_secs(4))
+        .without_plots();
+    let mut group = criterion.benchmark_group("pulse_frame_150");
+    let mut window = fixture(&mut app, 5, 5, 36.0);
+    for enabled in [false, true] {
+        let (mut state, scene) = corona_frame("--pulse-demo", 150);
+        if !enabled {
+            state.vfx.clear_active();
+        }
+        let count = scene.cells.len();
+        window.update(|fixture, _, cx| {
+            fixture.before = Arc::clone(&scene);
+            fixture.now = scene;
+            fixture.state = Rc::new(RefCell::new(state));
+            cx.notify();
+        });
+        draw_mode(&mut window, CellColorMode::ObservedBehavior, count);
+        let instances = |fixture: &Fixture| {
+            let state = fixture.state.borrow();
+            state.vfx.output().map_or(0, |frame| frame.instances.len())
+        };
+        let visible = window.read(|f, _| instances(f));
+        assert_eq!(visible > 0, enabled);
+        group.bench_function(BenchmarkId::new("transfers", visible), |b| {
+            b.iter(|| {
+                window.draw();
+                black_box(window.read(|f, _| f.state.borrow().last_breakdown_ms))
+            });
+        });
+        assert_eq!(window.read(|f, _| instances(f)), visible);
+    }
+    group.finish();
+    app.update(|cx| cx.shutdown());
+}
+
 fn corona_frame(preset: &str, tick: u64) -> (SharedViewport, Arc<WorldSnapshot>) {
     use crate::scenario_launch::{PreparedScenarioLaunch, StartupOptions};
     use vitagene_scheduler::{HOST_BRANCH_ID, HOST_WORLD_ID};
@@ -301,7 +383,8 @@ fn corona_frame(preset: &str, tick: u64) -> (SharedViewport, Arc<WorldSnapshot>)
         .unwrap()
         .build_simulation()
         .unwrap();
-    sim.run_ticks(tick).unwrap();
+    sim.run_ticks(tick.checked_sub(sim.tick().get()).unwrap())
+        .unwrap();
     let frame = sim
         .snapshot_frame(1, HOST_WORLD_ID, HOST_BRANCH_ID, 0)
         .unwrap();
@@ -311,6 +394,36 @@ fn corona_frame(preset: &str, tick: u64) -> (SharedViewport, Arc<WorldSnapshot>)
     state.camera = Camera::new(11.8, 11.8, 40.5);
     state.color_mode = CellColorMode::ObservedBehavior;
     state.ecology = Rc::new(crate::ecology::EcologyOverlay::from_frame(&frame));
+    if preset == "--pulse-demo" {
+        use vitagene_protocol::sim::{CellTransferEventV1, SimEventPayloadV1, SimEventV1};
+        let events: Vec<_> = sim
+            .tick_capture()
+            .transfers
+            .iter()
+            .enumerate()
+            .map(|(i, tr)| SimEventV1 {
+                world_id: HOST_WORLD_ID,
+                branch_id: HOST_BRANCH_ID,
+                world_epoch: 1,
+                tick: tr.tick,
+                sequence: i as u64 + 1,
+                payload: SimEventPayloadV1::CellTransfer(CellTransferEventV1 {
+                    source_cell: tr.source.raw(),
+                    target_cell: tr.target.raw(),
+                    bond_id: tr.bond_id,
+                    substance: tr.substance,
+                    amount_raw: tr.amount_raw,
+                }),
+            })
+            .collect();
+        let now = std::time::Instant::now();
+        state.vfx.set_playback(false, tick);
+        let clock = state.vfx.clock_at(now);
+        state.vfx.ingest_events_at(clock, &events);
+        let middle = state.vfx.clock_at(now + Duration::from_millis(140));
+        state.vfx.ingest_events_at(middle, &[]);
+        state.vfx.set_playback(true, tick);
+    }
     (state, scene)
 }
 
@@ -320,6 +433,16 @@ fn corona_frame(preset: &str, tick: u64) -> (SharedViewport, Arc<WorldSnapshot>)
 #[ignore = "Requires DirectX and --features gpui_platform/test-support"]
 fn capture_corona_membranes() {
     let (preset, tick, name) = match std::env::var("VITAGENE_CAPTURE_LIVING_TICK") {
+        Ok(tick) if std::env::var_os("VITAGENE_CAPTURE_PULSE").is_some() => (
+            "--pulse-demo",
+            tick.parse().unwrap(),
+            format!("pulse-corona-{tick}"),
+        ),
+        Ok(tick) if std::env::var_os("VITAGENE_CAPTURE_WOUND").is_some() => (
+            "--mending-demo",
+            tick.parse().unwrap(),
+            format!("mending-corona-{tick}"),
+        ),
         Ok(tick) => (
             "--living-corona",
             tick.parse().unwrap(),

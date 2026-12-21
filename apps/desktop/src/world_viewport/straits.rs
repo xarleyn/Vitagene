@@ -1,7 +1,7 @@
 //! Read-only chart projected from the published configuration and tick.
 use super::*;
-use vitagene_protocol::snapshot_v2::{STRAITS_RULESET, WorldConfigV2};
-use vitagene_scheduler::{straits_current_at, straits_reef};
+use vitagene_protocol::snapshot_v2::WorldConfigV2;
+use vitagene_scheduler::{Ruleset, straits_current_at, straits_reef};
 
 const MAX_SAMPLES: u32 = 192;
 const ARROW_GAP: f32 = 62.0;
@@ -19,7 +19,7 @@ pub(crate) struct StraitsOverlay {
 impl StraitsOverlay {
     pub(crate) fn from_config(cfg: &WorldConfigV2, tick: u64) -> Option<Self> {
         let geometry = cfg.geometry;
-        (cfg.ruleset_version == STRAITS_RULESET
+        (Ruleset::from_version(cfg.ruleset_version)?.uses_straits()
             && geometry.width_cells > 0
             && geometry.height_cells > 0
             && geometry.cell_size_raw > 0)

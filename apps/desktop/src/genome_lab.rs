@@ -60,7 +60,7 @@ pub(crate) fn library_genomes() -> &'static [(&'static str, &'static str)] {
     static LIBRARY: std::sync::OnceLock<Vec<(&str, &str)>> = std::sync::OnceLock::new();
     LIBRARY.get_or_init(|| {
         let mut sources = vitagene_scheduler::host::REFERENCE_GENOMES.to_vec();
-        for folder in ["genomes/defense/", "genomes/traits/"] {
+        for folder in ["genomes/defense/", "genomes/traits/", "genomes/navigation/"] {
             sources.extend(crate::assets::EMBEDDED_GENOMES.iter().filter_map(|asset| {
                 let name = asset
                     .relative_path

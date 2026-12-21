@@ -176,12 +176,15 @@ impl DesktopRuntime {
                                 tr(lang, "scenario.tidal_archipelago.title")
                             }
                             ScenarioId::LivingStraits => tr(lang, "scenario.living_straits.title"),
+                            ScenarioId::ReefContact => tr(lang, "scenario.reef_contact.title"),
                             ScenarioId::GuardedLagoon => tr(lang, "scenario.guarded_lagoon.title"),
                             ScenarioId::FilterBay => tr(lang, "scenario.filter_bay.title"),
                             ScenarioId::FilterGarden => tr(lang, "scenario.filter_garden.title"),
                             ScenarioId::SunlitRefuge => tr(lang, "scenario.sunlit_refuge.title"),
                             ScenarioId::SolarCorona => tr(lang, "scenario.solar_corona.title"),
                             ScenarioId::LivingCorona => tr(lang, "scenario.living_corona.title"),
+                            ScenarioId::MendingCorona => tr(lang, "scenario.mending_corona.title"),
+                            ScenarioId::PulseCorona => tr(lang, "scenario.pulse_corona.title"),
                             ScenarioId::BreathingLagoon => {
                                 tr(lang, "scenario.breathing_lagoon.title")
                             }
@@ -209,6 +212,7 @@ impl DesktopRuntime {
                             ScenarioId::OpenLagoon => "wizard-scenario-open-lagoon",
                             ScenarioId::TidalArchipelago => "wizard-scenario-tidal-archipelago",
                             ScenarioId::LivingStraits => "wizard-scenario-living-straits",
+                            ScenarioId::ReefContact => "wizard-scenario-reef-contact",
                             ScenarioId::GuardedLagoon => "wizard-scenario-guarded-lagoon",
                             ScenarioId::FilterBay => "wizard-scenario-filter-bay",
                             ScenarioId::FilterGarden => "wizard-scenario-filter-garden",
@@ -216,6 +220,8 @@ impl DesktopRuntime {
                             ScenarioId::BreathingLagoon => "wizard-scenario-breathing-lagoon",
                             ScenarioId::SolarCorona => "wizard-scenario-solar-corona",
                             ScenarioId::LivingCorona => "wizard-scenario-living-corona",
+                            ScenarioId::MendingCorona => "wizard-scenario-mending-corona",
+                            ScenarioId::PulseCorona => "wizard-scenario-pulse-corona",
                         };
                         Self::compact_button(id, label, active, CYAN, cx, move |this, _w, cx| {
                             this.select_wizard_scenario(scenario, cx);

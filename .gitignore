@@ -21,6 +21,8 @@ dist/
 # Local simulation artifacts (large generated data)
 /artifacts/*.vgs
 /artifacts/living-corona-*.png
+/artifacts/mending-corona-*.png
+/artifacts/pulse-corona-*.png
 /artifacts/solar-corona-*.png
 /out/
 /snapshots/

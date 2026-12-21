@@ -68,6 +68,11 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ("scenario.open_lagoon.title", "Open Lagoon"),
     ("scenario.tidal_archipelago.title", "Tidal Archipelago"),
     ("scenario.living_straits.title", "Living Straits"),
+    ("scenario.reef_contact.title", "Reef Contact"),
+    (
+        "scenario.reef_contact.desc",
+        "Four scouts swim east. Watch for the first contact with rock. Each scout uses the direction of contact to steer away.",
+    ),
     (
         "scenario.living_straits.desc",
         "Reefs block direct paths, currents shift and nutrients migrate with the seasons. A Pathfinder remembers the route to a meal and signals a Wake Follower.",
@@ -113,6 +118,16 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ),
     ("scenario.solar_corona.title", "Solar Corona"),
     ("scenario.living_corona.title", "Living Corona"),
+    ("scenario.mending_corona.title", "Mending Corona"),
+    ("scenario.pulse_corona.title", "Pulse Corona"),
+    (
+        "scenario.pulse_corona.desc",
+        "Cells request energy and materials. Neighbors relay supplies along bonds. Select Transfer in Activity to follow a sender.",
+    ),
+    (
+        "scenario.mending_corona.desc",
+        "Cells pull wound edges together and share biomass and membrane through bonds. Track gaps and replacements in Activity.",
+    ),
     (
         "scenario.living_corona.desc",
         "Bonded cells share protection, signal an attack and regrow lost tissue. Use Activity to follow the alarm.",
@@ -147,6 +162,11 @@ pub(super) const EN_8: &[(&str, &str)] = &[
     ("lab.library.reclaim_sail", "Thrifty Sail"),
     ("lab.library.g26_corona", "Solar Corona"),
     ("lab.library.g27_mantle", "Living Corona"),
+    ("lab.library.g28_suture", "Mending Corona"),
+    ("lab.library.g29_pulse", "Pulse Corona"),
+    ("lab.library.reef_scout", "Reef Scout · ruleset 10"),
+    ("lab.library.pathfinder", "Pathfinder"),
+    ("lab.library.wake_follower", "Wake Follower"),
     (
         "scenario.open_lagoon.desc",
         "512×512. Four groups of 32 cells. Hunters rest until hungry and spare kin. Sails form colonies and Skimmers eat the remains.",

@@ -68,6 +68,11 @@ pub(super) const RU_8: &[(&str, &str)] = &[
     ("scenario.open_lagoon.title", "Большая Лагуна"),
     ("scenario.tidal_archipelago.title", "Приливный архипелаг"),
     ("scenario.living_straits.title", "Живые проливы"),
+    ("scenario.reef_contact.title", "Касание рифа"),
+    (
+        "scenario.reef_contact.desc",
+        "Четыре разведчика плывут на восток. Следи за первым касанием скалы. Геном разворачивает клетку по сигналу от той стороны, где она встретила преграду.",
+    ),
     (
         "scenario.living_straits.desc",
         "Рифы преграждают путь, вода меняет направление, а кормовые зоны смещаются по сезонам. Следопыт запоминает путь к добыче и подаёт сигнал Попутчику.",
@@ -113,6 +118,16 @@ pub(super) const RU_8: &[(&str, &str)] = &[
     ("scenario.breathing_lagoon.title", "Дышащая Лагуна"),
     ("scenario.solar_corona.title", "Солнечная корона"),
     ("scenario.living_corona.title", "Живая корона"),
+    ("scenario.mending_corona.title", "Регенерация короны"),
+    ("scenario.pulse_corona.title", "Пульс короны"),
+    (
+        "scenario.pulse_corona.desc",
+        "Кровообращение по связям. Клетки запрашивают энергию и материалы, соседи доставляют их по цепочке. В «Активности» нажмите «Передача».",
+    ),
+    (
+        "scenario.mending_corona.desc",
+        "Клетки стягивают края раны и передают биомассу и материал мембраны по связям. В «Активности» следите за разрывами и заменами.",
+    ),
     (
         "scenario.living_corona.desc",
         "Клетки делят защиту, предупреждают об атаке и выращивают замену на месте потери. Включите «Активность» и следите за тревогой.",
@@ -147,6 +162,11 @@ pub(super) const RU_8: &[(&str, &str)] = &[
     ("lab.library.reclaim_sail", "Бережливый Парусник"),
     ("lab.library.g26_corona", "Солнечная корона"),
     ("lab.library.g27_mantle", "Живая корона"),
+    ("lab.library.g28_suture", "Регенерация короны"),
+    ("lab.library.g29_pulse", "Пульс короны"),
+    ("lab.library.reef_scout", "Разведчик рифов · правила 10"),
+    ("lab.library.pathfinder", "Следопыт"),
+    ("lab.library.wake_follower", "Попутчик"),
     (
         "scenario.open_lagoon.desc",
         "512×512. Четыре группы по 32 клетки. Охотники отдыхают до голода и обходят родню. Парусники образуют колонии, Сборщики доедают остатки.",

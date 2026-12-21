@@ -158,8 +158,13 @@ impl DesktopRuntime {
                 "patcher" => Some("lab.library.patcher"),
                 "brittle" => Some("lab.library.brittle"),
                 "reclaim_sail" => Some("lab.library.reclaim_sail"),
+                "reef_scout" => Some("lab.library.reef_scout"),
+                "pathfinder" => Some("lab.library.pathfinder"),
+                "wake_follower" => Some("lab.library.wake_follower"),
                 "g26_corona" => Some("lab.library.g26_corona"),
                 "g27_mantle" => Some("lab.library.g27_mantle"),
+                "g28_suture" => Some("lab.library.g28_suture"),
+                "g29_pulse" => Some("lab.library.g29_pulse"),
                 _ => None,
             };
             let text = key

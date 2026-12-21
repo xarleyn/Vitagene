@@ -295,6 +295,50 @@ fn check_activity_buttons(preset: &str, controls: &[(&'static str, u16)]) {
     check_activity_at(preset, 8, controls);
 }
 
+#[test]
+fn pulse_demo_starts_with_a_wounded_rim_and_direct_energy_transfers() {
+    let options = crate::scenario_launch::StartupOptions::from_args(["--pulse-demo"]);
+    assert!(options.start_paused);
+    let plan = PreparedScenarioLaunch::from_startup_options(options).unwrap();
+    assert_eq!(plan.scenario_id, ScenarioId::PulseCorona);
+    let mut sim = plan.build_simulation().unwrap();
+    assert_eq!(sim.tick().get(), 120);
+    assert!(sim.config().ruleset.uses_circulation());
+    let mut first = None;
+    for _ in 0..600 {
+        sim.step().unwrap();
+        if sim
+            .tick_capture()
+            .transfers
+            .iter()
+            .any(|t| t.substance == vitagene_protocol::sim::SIM_TRANSFER_ENERGY)
+        {
+            first.get_or_insert(sim.tick().get());
+        }
+    }
+    assert!(first.is_some());
+    assert_eq!(
+        sim.state_hash_hex(),
+        "2f5fd827ebdb6a73f25f981b33bcbb39f2b6c45c1bff4b2fc6eb8f99b60c8d5f"
+    );
+}
+
+#[test]
+fn wound_demo_opens_paused_at_the_cut_and_follows_the_same_repair() {
+    let options = crate::scenario_launch::StartupOptions::from_args(["--mending-demo"]);
+    assert!(options.start_paused);
+    let plan = PreparedScenarioLaunch::from_startup_options(options).unwrap();
+    assert_eq!(plan.scenario_id, ScenarioId::MendingCorona);
+    let mut sim = plan.build_simulation().unwrap();
+    assert_eq!(sim.tick().get(), 120);
+    assert!(sim.config().ruleset.uses_wound_closure());
+    sim.run_ticks(600).unwrap();
+    assert_eq!(
+        sim.state_hash_hex(),
+        "ae7ea92817ea83dbc9f9220b4d5569009554404faf8b6493efc0e066b85b48ae"
+    );
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn living_corona_activity_locates_the_alarm_wound_and_replacement() {
@@ -302,6 +346,8 @@ fn living_corona_activity_locates_the_alarm_wound_and_replacement() {
     check_activity_at("--living-corona", 60, &[("jump-alarm", Cell::ALARM)]);
     check_activity_at("--living-corona", 2676, &[("jump-gap", Cell::OPEN_GAP)]);
     check_activity_at("--living-corona", 2784, &[("jump-regrown", Cell::REGROWN)]);
+    check_activity_at("--mending-demo", 120, &[("jump-gap", Cell::OPEN_GAP)]);
+    check_activity_at("--pulse-demo", 150, &[("jump-transfer", Cell::TRANSFER)]);
 }
 
 #[cfg(debug_assertions)]
@@ -311,7 +357,8 @@ fn check_activity_at(preset: &str, tick: u64, controls: &[(&'static str, u16)]) 
     let plan =
         PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args([preset])).unwrap();
     let mut sim = plan.build_simulation().unwrap();
-    sim.run_ticks(tick).unwrap();
+    sim.run_ticks(tick.checked_sub(sim.tick().get()).unwrap())
+        .unwrap();
     let host = vitagene_scheduler::SimHost::spawn(sim).unwrap();
     let bridge = SimBridge::spawn(
         Box::new(SchedulerBackend::from_host(host)),
@@ -386,6 +433,64 @@ fn check_activity_at(preset: &str, tick: u64, controls: &[(&'static str, u16)]) 
         }
     }
     app.update(|cx| cx.shutdown());
+}
+
+#[test]
+fn reef_contact_scouts_read_their_own_impacts_before_turning() {
+    use crate::scenario_launch::StartupOptions;
+    let launch = PreparedScenarioLaunch::from_startup_options(StartupOptions::from_args([
+        "--reef-contact",
+        "--start-paused",
+    ]))
+    .unwrap();
+    assert_eq!(launch.scenario_id, ScenarioId::ReefContact);
+    let mut sim = launch.build_simulation().unwrap();
+    assert!(sim.config().ruleset.senses_obstacles());
+    let mut waiting = sim.cells().ids().collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(waiting.len(), 4);
+    let period = u64::from(sim.config().cadence.base_hz / sim.config().cadence.genevm_hz);
+    for _ in 0..100 {
+        sim.run_ticks(period - 1).unwrap();
+        let before: Vec<_> = waiting
+            .iter()
+            .map(|&id| {
+                (
+                    id,
+                    sim.cells().get(id).unwrap().position,
+                    sim.sense_inputs(id).unwrap().received_signals[15],
+                )
+            })
+            .collect();
+        sim.step().unwrap();
+        assert!(sim.audit().balanced);
+        for (id, pos, mask) in before {
+            let vm = sim.vm_state(id).unwrap();
+            assert_eq!(vm.register(8), mask);
+            if mask == 0 {
+                assert_eq!(vm.register(2), 0);
+                continue;
+            }
+            let after = sim.cells().get(id).unwrap().position;
+            eprintln!(
+                "scout {id:?} turned at {:?}, mask {mask}, {pos:?} -> {after:?}",
+                sim.tick()
+            );
+            let (heading, retreat) = match mask >> 16 {
+                16 => (2, after.x < pos.x),
+                32 => (3, after.y < pos.y),
+                64 => (0, after.x > pos.x),
+                128 => (1, after.y > pos.y),
+                other => panic!("unexpected first contact {other}"),
+            };
+            assert_eq!(vm.register(2), heading << 14);
+            assert!(retreat);
+            waiting.remove(&id);
+        }
+        if waiting.is_empty() {
+            break;
+        }
+    }
+    assert!(waiting.is_empty(), "still swimming east: {waiting:?}");
 }
 
 #[test]
@@ -476,6 +581,14 @@ fn solar_corona_wizard_and_explicit_startup_share_a_genesis() {
     check_preset(
         crate::scenario_launch::StartupOptions::from_args(["--living-corona", "--start-paused"]),
         ScenarioId::LivingCorona,
+    );
+    check_preset(
+        crate::scenario_launch::StartupOptions::from_args(["--mending-corona", "--start-paused"]),
+        ScenarioId::MendingCorona,
+    );
+    check_preset(
+        crate::scenario_launch::StartupOptions::from_args(["--pulse-corona", "--start-paused"]),
+        ScenarioId::PulseCorona,
     );
 }
 

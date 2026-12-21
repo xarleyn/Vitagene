@@ -26,6 +26,7 @@ use crate::sim_bridge::{BridgeConfig, SchedulerBackend, SimBridge};
 pub(crate) struct StartupOptions {
     pub preset: Option<ScenarioId>,
     pub start_paused: bool,
+    pub wound_demo: bool,
 }
 
 impl StartupOptions {
@@ -35,6 +36,8 @@ impl StartupOptions {
             let arg = arg.as_ref();
             if arg == "--living-straits" {
                 options.preset = Some(ScenarioId::LivingStraits);
+            } else if arg == "--reef-contact" {
+                options.preset = Some(ScenarioId::ReefContact);
             } else if arg == "--tidal-archipelago" {
                 options.preset = Some(ScenarioId::TidalArchipelago);
             } else if arg == "--open-lagoon" {
@@ -53,9 +56,20 @@ impl StartupOptions {
                 options.preset = Some(ScenarioId::SolarCorona);
             } else if arg == "--living-corona" {
                 options.preset = Some(ScenarioId::LivingCorona);
+            } else if arg == "--pulse-corona" || arg == "--pulse-demo" {
+                options.preset = Some(ScenarioId::PulseCorona);
+                options.wound_demo = arg == "--pulse-demo";
+            } else if arg == "--mending-corona" || arg == "--mending-demo" {
+                options.preset = Some(ScenarioId::MendingCorona);
+                options.wound_demo = arg == "--mending-demo";
             }
             options.start_paused |= arg == "--start-paused";
         }
+        options.wound_demo &= matches!(
+            options.preset,
+            Some(ScenarioId::MendingCorona | ScenarioId::PulseCorona)
+        );
+        options.start_paused |= options.wound_demo;
         options
     }
 
@@ -75,6 +89,7 @@ pub struct PreparedScenarioLaunch {
     pub config: SimConfig,
     pub founders: FounderLoad,
     pub draft: WorldConfigDraft,
+    wound_demo: bool,
 }
 
 impl PreparedScenarioLaunch {
@@ -93,13 +108,15 @@ impl PreparedScenarioLaunch {
             .ok_or_else(|| format!("missing embedded scenario {}", preset.id()))?;
         let scenario = crate::scenario_shared::parse_scenario_str(recipe.source)?;
         let draft = WorldConfigDraft::from_scenario_file(&scenario)?;
-        Self::from_file(
+        let mut plan = Self::from_file(
             &AssetResolver::from_env(None),
             &scenario,
             None,
             &draft,
             GameMode::Ecosystem,
-        )
+        )?;
+        plan.wound_demo = options.wound_demo;
+        Ok(plan)
     }
 
     pub fn from_catalog_entry(
@@ -148,6 +165,7 @@ impl PreparedScenarioLaunch {
             config,
             founders,
             draft: draft.clone(),
+            wound_demo: false,
         })
     }
 
@@ -164,9 +182,12 @@ impl PreparedScenarioLaunch {
         Ok(genomes)
     }
 
-    /// Builds the exact tick-0 `Simulation` used by the launched host. Shared
+    /// Builds the exact starting `Simulation` used by the launched host. Shared
     /// by the real background launch and parity tests.
     pub fn build_simulation(&self) -> Result<Simulation, String> {
+        if self.wound_demo {
+            return restore_wound_demo(self.scenario_id).map_err(|error| error.to_string());
+        }
         let genomes: Vec<Genome> = self.assemble_genomes()?;
         Simulation::new_with_founders_at(
             self.config.clone(),
@@ -175,6 +196,35 @@ impl PreparedScenarioLaunch {
         )
         .map_err(|error| format!("failed to initialize scenario simulation: {error}"))
     }
+}
+
+// Embedded, single-root fixture only. Do not import anything into the live catalog.
+fn restore_wound_demo(scenario: ScenarioId) -> Result<Simulation, Box<dyn std::error::Error>> {
+    let bytes: &[u8] = match scenario {
+        ScenarioId::MendingCorona => include_bytes!("../../../scenarios/mending_corona_120.vgs"),
+        ScenarioId::PulseCorona => include_bytes!("../../../scenarios/pulse_corona_120.vgs"),
+        _ => return Err("no embedded wound demo for this scenario".into()),
+    };
+    let container = vitagene_persistence::read_vgs_bytes(bytes, &Default::default())?;
+    let manifests = container.root_manifests()?;
+    let [manifest] = manifests.as_slice() else {
+        return Err("expected one wound demo root".into());
+    };
+    let mut payloads = std::collections::BTreeMap::new();
+    for desc in &manifest.sections {
+        let object = container
+            .object(&desc.object_digest)
+            .ok_or("missing wound demo section")?;
+        payloads.insert(
+            (desc.kind, desc.logical_key.clone()),
+            object.payload.clone(),
+        );
+    }
+    let snapshot = vitagene_protocol::WorldSnapshotV2::from_manifest_sections(manifest, &payloads)?;
+    if snapshot.state_hash_like(manifest)? != manifest.state_hash {
+        return Err("wound demo state mismatch".into());
+    }
+    Ok(Simulation::from_snapshot_v2(&snapshot)?)
 }
 
 /// Spawns a new local `SimHost` (with repository when available) wrapped in a

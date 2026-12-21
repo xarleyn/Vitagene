@@ -342,6 +342,7 @@ pub enum ScenarioId {
     OpenLagoon,
     TidalArchipelago,
     LivingStraits,
+    ReefContact,
     GuardedLagoon,
     FilterBay,
     FilterGarden,
@@ -349,10 +350,12 @@ pub enum ScenarioId {
     BreathingLagoon,
     SolarCorona,
     LivingCorona,
+    MendingCorona,
+    PulseCorona,
 }
 
 impl ScenarioId {
-    pub const ALL: [ScenarioId; 26] = [
+    pub const ALL: [ScenarioId; 29] = [
         ScenarioId::GenesisPhototroph,
         ScenarioId::DarkStarvation,
         ScenarioId::S1LightGradient,
@@ -372,6 +375,7 @@ impl ScenarioId {
         ScenarioId::OpenLagoon,
         ScenarioId::TidalArchipelago,
         ScenarioId::LivingStraits,
+        ScenarioId::ReefContact,
         ScenarioId::GuardedLagoon,
         ScenarioId::FilterBay,
         ScenarioId::FilterGarden,
@@ -379,6 +383,8 @@ impl ScenarioId {
         ScenarioId::BreathingLagoon,
         ScenarioId::SolarCorona,
         ScenarioId::LivingCorona,
+        ScenarioId::MendingCorona,
+        ScenarioId::PulseCorona,
     ];
 
     /// Stable scenario id == JSON `name` (untranslated).
@@ -403,6 +409,7 @@ impl ScenarioId {
             ScenarioId::OpenLagoon => "open_lagoon",
             ScenarioId::TidalArchipelago => "tidal_archipelago",
             ScenarioId::LivingStraits => "living_straits",
+            ScenarioId::ReefContact => "reef_contact",
             ScenarioId::GuardedLagoon => "guarded_lagoon",
             ScenarioId::FilterBay => "filter_bay",
             ScenarioId::FilterGarden => "filter_garden",
@@ -410,6 +417,8 @@ impl ScenarioId {
             ScenarioId::BreathingLagoon => "breathing_lagoon",
             ScenarioId::SolarCorona => "solar_corona",
             ScenarioId::LivingCorona => "living_corona",
+            ScenarioId::MendingCorona => "mending_corona",
+            ScenarioId::PulseCorona => "pulse_corona",
         }
     }
 
@@ -435,6 +444,7 @@ impl ScenarioId {
             ScenarioId::OpenLagoon => "scenarios/open_lagoon.json",
             ScenarioId::TidalArchipelago => "scenarios/tidal_archipelago.json",
             ScenarioId::LivingStraits => "scenarios/living_straits.json",
+            ScenarioId::ReefContact => "scenarios/reef_contact.json",
             ScenarioId::GuardedLagoon => "scenarios/guarded_lagoon.json",
             ScenarioId::FilterBay => "scenarios/filter_bay.json",
             ScenarioId::FilterGarden => "scenarios/filter_garden.json",
@@ -442,6 +452,8 @@ impl ScenarioId {
             ScenarioId::BreathingLagoon => "scenarios/breathing_lagoon.json",
             ScenarioId::SolarCorona => "scenarios/solar_corona.json",
             ScenarioId::LivingCorona => "scenarios/living_corona.json",
+            ScenarioId::MendingCorona => "scenarios/mending_corona.json",
+            ScenarioId::PulseCorona => "scenarios/pulse_corona.json",
         }
     }
 
@@ -470,6 +482,7 @@ impl ScenarioId {
             ScenarioId::OpenLagoon => "scenario.open_lagoon.desc",
             ScenarioId::TidalArchipelago => "scenario.tidal_archipelago.desc",
             ScenarioId::LivingStraits => "scenario.living_straits.desc",
+            ScenarioId::ReefContact => "scenario.reef_contact.desc",
             ScenarioId::GuardedLagoon => "scenario.guarded_lagoon.desc",
             ScenarioId::FilterBay => "scenario.filter_bay.desc",
             ScenarioId::FilterGarden => "scenario.filter_garden.desc",
@@ -477,6 +490,8 @@ impl ScenarioId {
             ScenarioId::BreathingLagoon => "scenario.breathing_lagoon.desc",
             ScenarioId::SolarCorona => "scenario.solar_corona.desc",
             ScenarioId::LivingCorona => "scenario.living_corona.desc",
+            ScenarioId::MendingCorona => "scenario.mending_corona.desc",
+            ScenarioId::PulseCorona => "scenario.pulse_corona.desc",
         }
     }
 
