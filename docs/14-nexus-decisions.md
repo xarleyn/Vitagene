@@ -33,7 +33,7 @@
 | **N3 Virtual Cluster** | Реализована проверка одного и двух узлов внутри процесса | [Сбои и диагностика](24-virtual-cluster.md) |
 | **N4 Global Persistence** | После P2–P4 | Этап 8, после персистентности P2–P4 |
 | **N5 LAN Seamless Universe** | Работают расчёты полей, физики и GeneVM в локальной сети | [ADR-0061](adr/0061-lan-regions.md). Участники [хранят состояние участков](adr/0062-resident-regions.md), ведущий сводит результаты и хранит мир |
-| **N6 Nexus Cluster Manager** | Реализована игровая панель для локальной сети | [Подключение и карта нагрузки](25-nexus-lan.md) |
+| **N6 Nexus Cluster Manager** | Реализована игровая панель для локальной сети | [Подключение и карта нагрузки](25-nexus-lan.md), [рост мира кольцами вокруг ведущего](adr/0063-expanding-world.md) |
 | **N7 Dynamic Scaling** | Отложен | После этапа 8 |
 | **N8 High Performance Nexus** | Отложен | После этапа 8 |
 | **N9 Resilient Universe** | Отложен | После этапа 8 |
