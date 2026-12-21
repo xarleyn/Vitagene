@@ -314,6 +314,9 @@ fn session_file_roundtrip_paths_and_ui_only_keys() {
     session.layout.set_collapsed(PanelId::GenomeViewer, true);
     session.set_inspector_section_collapsed(InspectorSection::Selection, true);
     session.inspector_section_focus = InspectorSection::Camera;
+    session
+        .inspector_sections
+        .move_to(InspectorSection::GasCycle, InspectorSection::Camera);
     session.visual.set_scale_percent(150);
     session.visual.color_mode = CellColorMode::EnergyRawEmax;
     session.set_reduced_motion(true);
@@ -362,6 +365,7 @@ fn session_file_roundtrip_paths_and_ui_only_keys() {
                 "timeline_height",
                 "collapsed",
                 "inspector_sections",
+                "inspector_order",
                 "inspector_section_focus",
                 "reduced_motion",
                 "dev_mode",

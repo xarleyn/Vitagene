@@ -111,6 +111,43 @@ fn season_map_switches_to_light_and_toxin_on_a_paused_archipelago() {
             assert_eq!(runtime.field_layers.selected, [0, 3]);
             assert_eq!(runtime.frames.current_frame.as_ref().unwrap().tick, 0);
         });
+        #[cfg(debug_assertions)]
+        {
+            let header = "inspector-toggle-gas:header";
+            let modifiers = gpui::Modifiers::none();
+            let left = gpui::MouseButton::Left;
+            let toggle = cx.debug_bounds(header).unwrap().center();
+            cx.simulate_click(toggle, modifiers);
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("gas-inspector").is_none());
+            let grip = cx
+                .debug_bounds("inspector-grip-gas_cycle")
+                .unwrap()
+                .center();
+            let next = cx.update(|_, app| view.read(app).visible_inspector_sections()[1]);
+            let target = match next {
+                InspectorSection::VisualEncoding => "inspector-toggle-visual-encoding:header",
+                InspectorSection::Camera => "inspector-toggle-camera:header",
+                other => panic!("unexpected next section {other:?}"),
+            };
+            let dest = cx.debug_bounds(target).unwrap().center();
+            assert!(cx.debug_bounds("inspector-body").unwrap().contains(&dest));
+            cx.simulate_mouse_down(grip, left, modifiers);
+            cx.simulate_mouse_move(grip + gpui::point(px(0.), px(10.)), Some(left), modifiers);
+            cx.simulate_mouse_move(dest, Some(left), modifiers);
+            cx.simulate_mouse_up(dest, left, modifiers);
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("gas-inspector").is_none());
+            assert!(
+                cx.debug_bounds(header).unwrap().top() > cx.debug_bounds(target).unwrap().top()
+            );
+            cx.update(|_, app| {
+                let runtime = view.read(app);
+                assert_eq!(runtime.visible_inspector_sections()[0], next);
+                assert_eq!(runtime.frames.current_frame.as_ref().unwrap().tick, 0);
+                assert_eq!(runtime.field_layers.selected, [0, 3]);
+            });
+        }
     }
     app.update(|cx| cx.shutdown());
 }
@@ -221,6 +258,42 @@ fn gas_inspector_opens_the_field_and_follows_a_live_producer_without_advancing_t
             }
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(2));
+        }
+        #[cfg(debug_assertions)]
+        {
+            cx.update(|window, app| window.draw(app).clear(app));
+            cx.run_until_parked();
+            let baseline = cx.debug_bounds("gas-inspector").unwrap().size.height;
+            let original = cx.update(|_, app| view.read(app).frames.gas_report.clone().unwrap());
+            for busy in [true, false] {
+                cx.update(|_, app| {
+                    view.update(app, |runtime, cx| {
+                        let mut sample = (*original).clone();
+                        if busy {
+                            sample.total.last_failure = Some(GasFailure::GasCapacity);
+                            sample.total.eater = sample.total.producer;
+                            sample.total.scavenger = sample.total.producer;
+                            sample.total.toxins_raw = 123 << 16;
+                        } else {
+                            sample.total = GasRegion::default();
+                        }
+                        runtime.frames.gas_report = Some(Arc::new(sample));
+                        cx.notify();
+                    })
+                });
+                cx.update(|window, app| window.draw(app).clear(app));
+                cx.run_until_parked();
+                assert_eq!(
+                    cx.debug_bounds("gas-inspector").unwrap().size.height,
+                    baseline
+                );
+            }
+            cx.update(|_, app| {
+                view.update(app, |runtime, cx| {
+                    runtime.frames.gas_report = Some(original);
+                    cx.notify();
+                })
+            });
         }
         for control in ["gas-layers", "gas.producer"] {
             cx.update(|window, app| window.draw(app).clear(app));

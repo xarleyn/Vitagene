@@ -139,17 +139,12 @@ impl DesktopRuntime {
             .rounded_sm()
             .bg(rgb(PANEL_ALT))
             .text_xs()
-            .text_color(rgb(TEXT))
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(CYAN))
-                    .child(tr(lang, "gas.title")),
-            );
+            .text_color(rgb(TEXT));
         if let Some(phase) = self.frames.seasonal_phase {
             body = body.child(
                 div()
                     .debug_selector(|| "season-label".into())
+                    .truncate()
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(if phase.toxin_center.is_some() {
                         AMBER
@@ -158,12 +153,10 @@ impl DesktopRuntime {
                     }))
                     .child(season_label(lang, phase)),
             );
-            if phase.toxin_center.is_some() {
-                body = body.child(Self::metric_row(
-                    tr(lang, "season.plume"),
-                    quantity(self.frames.seasonal_toxin_raw, false),
-                ));
-            }
+            body = body.child(Self::metric_row(
+                tr(lang, "season.plume"),
+                quantity(self.frames.seasonal_toxin_raw, false),
+            ));
             if self.shared.borrow().straits.is_some() {
                 let direction = match vitagene_scheduler::straits_nutrient_direction(phase.index) {
                     Some((1, 0)) => "→",
@@ -265,9 +258,8 @@ impl DesktopRuntime {
                 .text_color(rgb(MUTED))
                 .child(interval_label(lang, report)),
         );
-        if area.producer.is_some() || area.eater.is_some() || area.scavenger.is_some() {
-            body = body.child(self.gas_links(area, selected, cx));
-        }
+        // Keep live actors in a single reserved row as the interval changes.
+        body = body.child(self.gas_links(area, selected, cx));
         let row = || div().flex().items_center().gap_1().w_full().min_w_0();
         let label = |key| {
             div()
@@ -367,39 +359,35 @@ impl DesktopRuntime {
                 quantity(area.photooxidized_raw, false),
             ));
         }
-        if report.total.toxins_raw > 0
-            || report.total.toxin_absorbed_raw > 0
-            || report.total.detoxified_raw > 0
-            || report.total.photooxidized_raw > 0
-        {
-            body = body.child(
-                Self::compact_button(
-                    "gas-toxin-layer",
-                    tr(lang, "gas.toxin_layer"),
-                    self.field_layers.selected == [field_layers::TOXIN_LAYER_ID],
-                    CYAN,
-                    cx,
-                    |this, _, cx| {
-                        this.clear_field_layers(cx);
-                        this.toggle_field_layer(field_layers::TOXIN_LAYER_ID, cx);
-                    },
-                )
-                .debug_selector(|| "gas-toxin-layer".into())
-                .min_h(hit),
-            );
-        }
+        body = body.child(
+            Self::compact_button(
+                "gas-toxin-layer",
+                tr(lang, "gas.toxin_layer"),
+                self.field_layers.selected == [field_layers::TOXIN_LAYER_ID],
+                CYAN,
+                cx,
+                |this, _, cx| {
+                    this.clear_field_layers(cx);
+                    this.toggle_field_layer(field_layers::TOXIN_LAYER_ID, cx);
+                },
+            )
+            .debug_selector(|| "gas-toxin-layer".into())
+            .min_h(hit),
+        );
         body = body.child(Self::metric_row(
             tr(lang, "gas.shortages"),
             area.shortages.to_string(),
         ));
-        if let Some(reason) = area.last_failure {
-            body = body.child(div().text_color(rgb(AMBER)).child(tr_fmt(
-                lang,
-                "gas.failure",
-                &[&tr(lang, failure_key(reason))],
-            )));
-        }
-        body
+        let failure = area
+            .last_failure
+            .map(|reason| tr_fmt(lang, "gas.failure", &[&tr(lang, failure_key(reason))]));
+        body.child(
+            div()
+                .h(hit)
+                .truncate()
+                .text_color(rgb(AMBER))
+                .children(failure),
+        )
     }
 
     fn gas_links(
@@ -409,7 +397,8 @@ impl DesktopRuntime {
         cx: &mut Context<Self>,
     ) -> Div {
         let lang = self.ui.language;
-        let mut links = div().flex().flex_wrap().gap_1();
+        let hit = px(self.metrics().min_hit_area());
+        let mut links = div().flex().gap_1().h(hit).w_full().min_w_0();
         let Some(frame) = self.frames.current_frame.as_deref() else {
             return links;
         };
@@ -423,19 +412,22 @@ impl DesktopRuntime {
             };
             let title = tr_fmt(lang, "gas.actor", &[&tr(lang, key), &id.to_string()]);
             if find_cell(frame, id).is_none() {
-                links = links.child(div().text_color(rgb(MUTED)).child(tr_fmt(
-                    lang,
-                    "gas.absent",
-                    &[&title],
-                )));
+                links = links.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(MUTED))
+                        .child(tr_fmt(lang, "gas.absent", &[&title])),
+                );
                 continue;
             }
             let target = SelectionRef::from_frame(frame, id);
             links = links.child(
                 Self::compact_button_with_hint(
                     key,
-                    title,
-                    tr(lang, "gas.follow"),
+                    title.clone(),
+                    format!("{} · {}", title, tr(lang, "gas.follow")),
                     selected.is_some_and(|v| v.cell.cell_id == id),
                     CYAN,
                     cx,
@@ -451,7 +443,10 @@ impl DesktopRuntime {
                     },
                 )
                 .debug_selector(move || key.to_owned())
-                .min_h(px(self.metrics().min_hit_area())),
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .h(hit),
             );
         }
         links

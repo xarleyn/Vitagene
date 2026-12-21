@@ -1927,6 +1927,16 @@ fn inspector_critical_notices_stay_visible_and_keyboard_toggles_sections() {
             );
             key_down(view, window, cx, "up", Modifiers::none());
             assert_eq!(view.ui.inspector_section_focus, InspectorSection::Camera);
+            let alt = Modifiers {
+                alt: true,
+                ..Modifiers::none()
+            };
+            let before_move = view.visible_inspector_sections();
+            key_down(view, window, cx, "down", alt);
+            assert_ne!(before_move, view.visible_inspector_sections());
+            assert_eq!(view.ui.inspector_section_focus, InspectorSection::Camera);
+            key_down(view, window, cx, "up", alt);
+            assert_eq!(before_move, view.visible_inspector_sections());
             key_down(view, window, cx, "enter", Modifiers::none());
             assert!(
                 !view

@@ -535,6 +535,10 @@ impl UiSession {
             self.inspector_sections.mask()
         ));
         out.push_str(&format!(
+            "inspector_order={}\n",
+            self.inspector_sections.order_ids()
+        ));
+        out.push_str(&format!(
             "inspector_section_focus={}\n",
             self.inspector_section_focus.id()
         ));
@@ -774,6 +778,7 @@ impl UiSession {
             "inspector_sections" => {
                 self.inspector_sections.restore_mask(value)?;
             }
+            "inspector_order" => self.inspector_sections.restore_order(value),
             "inspector_section_focus" => {
                 self.inspector_section_focus = InspectorSection::from_id(value)
                     .ok_or_else(|| format!("unknown inspector_section_focus: {value}"))?;

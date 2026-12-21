@@ -63,6 +63,7 @@ pub struct InspectorSection {
     aria_description: Option<SharedString>,
     tooltip: Option<SharedString>,
     content: Option<AnyElement>,
+    accessory: Option<AnyElement>,
     style: StyleRefinement,
 }
 
@@ -88,6 +89,7 @@ impl InspectorSection {
             aria_description: None,
             tooltip: None,
             content: None,
+            accessory: None,
             style: StyleRefinement::default(),
         }
     }
@@ -153,6 +155,12 @@ impl InspectorSection {
     /// Render `content` below the header only while the section is expanded.
     pub fn content(mut self, content: impl IntoElement) -> Self {
         self.content = Some(content.into_any_element());
+        self
+    }
+
+    /// Optional trailing control in the title row, e.g. a drag handle.
+    pub fn accessory(mut self, element: impl IntoElement) -> Self {
+        self.accessory = Some(element.into_any_element());
         self
     }
 }
@@ -329,7 +337,7 @@ impl RenderOnce for InspectorSection {
                     .child(state_label),
             );
         }
-        header = header.child(top_row);
+        header = header.child(top_row.children(self.accessory));
 
         if let Some(summary) = summary {
             let summary_debug_id = id.clone();

@@ -162,29 +162,55 @@ impl DesktopRuntime {
             );
         }
 
+        if hud.selected.is_none() {
+            content = content.child(self.inspector_world_summary(hud));
+        }
+        let mut sections = Vec::with_capacity(InspectorSection::COUNT);
         if let Some(report) = self.frames.gas_report.as_deref() {
-            if hud.selected.is_none() {
-                content = content.child(self.inspector_world_summary(hud));
-            }
-            content = content.child(self.gas_inspector(hud, report, cx));
+            let section = InspectorSection::GasCycle;
+            let gas = if self.ui.is_inspector_section_collapsed(section) {
+                div()
+            } else {
+                self.gas_inspector(hud, report, cx)
+            };
+            sections.push((
+                section,
+                self.inspector_section_with_body(section, String::new(), gas, cx),
+            ));
         }
         if let Some(view) = &hud.selected {
-            content = content.child(self.inspector_selected(hud, view, cx));
+            sections.extend(self.inspector_selected(hud, view, cx));
         }
         if hud.selected.is_some() && dev_mode {
             if !self.ui.layout.is_collapsed(PanelId::LiveDebugger) {
-                content = content.child(self.inspector_live_debugger_section(hud, cx));
+                sections.push((
+                    InspectorSection::LiveDebugger,
+                    self.inspector_live_debugger_section(hud, cx),
+                ));
             }
             if self.show_unavailable_inspector_section() {
-                content = content.child(self.inspector_unavailable_section(hud, cx));
+                sections.push((
+                    InspectorSection::Unavailable,
+                    self.inspector_unavailable_section(hud, cx),
+                ));
             }
         }
         panel = panel.child(self.inspector_section_toolbar(cx));
         if !self.ui.layout.is_collapsed(PanelId::VisualEncoding) {
-            content = content
-                .child(self.inspector_visual_encoding_section(hud, cx))
-                .child(self.inspector_field_overlays_section(hud, cx))
-                .child(self.inspector_bonds_section(hud, cx));
+            sections.extend([
+                (
+                    InspectorSection::VisualEncoding,
+                    self.inspector_visual_encoding_section(hud, cx),
+                ),
+                (
+                    InspectorSection::FieldOverlays,
+                    self.inspector_field_overlays_section(hud, cx),
+                ),
+                (
+                    InspectorSection::Bonds,
+                    self.inspector_bonds_section(hud, cx),
+                ),
+            ]);
         }
 
         let camera_body = div()
@@ -254,11 +280,14 @@ impl DesktopRuntime {
                     )),
             );
         let camera_summary = self.inspector_section_summary(hud, InspectorSection::Camera);
-        content = content.child(self.inspector_section_with_body(
+        sections.push((
             InspectorSection::Camera,
-            camera_summary,
-            camera_body,
-            cx,
+            self.inspector_section_with_body(
+                InspectorSection::Camera,
+                camera_summary,
+                camera_body,
+                cx,
+            ),
         ));
 
         let status = &hud.status;
@@ -333,16 +362,20 @@ impl DesktopRuntime {
         if dev_mode {
             let frame_source_summary =
                 self.inspector_section_summary(hud, InspectorSection::FrameSource);
-            content = content.child(self.inspector_section_with_body(
+            sections.push((
                 InspectorSection::FrameSource,
-                frame_source_summary,
-                frame_source_body,
-                cx,
+                self.inspector_section_with_body(
+                    InspectorSection::FrameSource,
+                    frame_source_summary,
+                    frame_source_body,
+                    cx,
+                ),
             ));
         }
 
-        if hud.selected.is_none() && self.frames.gas_report.is_none() {
-            content = content.child(self.inspector_world_summary(hud));
+        sections.sort_by_key(|(id, _)| self.ui.inspector_sections.rank(*id));
+        for (id, section) in sections {
+            content = content.child(self.inspector_drop_target(id, section, cx));
         }
 
         panel.child(content)

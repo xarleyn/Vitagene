@@ -83,10 +83,12 @@ pub enum InspectorSection {
     Vm,
     Regulation,
     Energy,
+    GasCycle,
 }
 
 impl InspectorSection {
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 15;
+    const PRE_GAS_COUNT: usize = 14;
 
     /// v1 layout mask length (before VIT-116 VM/Regulation/Energy sections).
     pub const LEGACY_COUNT: usize = 11;
@@ -106,6 +108,26 @@ impl InspectorSection {
         InspectorSection::Vm,
         InspectorSection::Regulation,
         InspectorSection::Energy,
+        InspectorSection::GasCycle,
+    ];
+
+    // Display order is independent of the persistent collapse-bit indices.
+    const DISPLAY: [Self; Self::COUNT] = [
+        Self::GasCycle,
+        Self::Selection,
+        Self::GenomeViewer,
+        Self::GetCell,
+        Self::SimFrame,
+        Self::Vm,
+        Self::Regulation,
+        Self::Energy,
+        Self::LiveDebugger,
+        Self::Unavailable,
+        Self::VisualEncoding,
+        Self::FieldOverlays,
+        Self::Bonds,
+        Self::Camera,
+        Self::FrameSource,
     ];
 
     pub const fn index(self) -> usize {
@@ -124,6 +146,7 @@ impl InspectorSection {
             InspectorSection::Vm => 11,
             InspectorSection::Regulation => 12,
             InspectorSection::Energy => 13,
+            InspectorSection::GasCycle => 14,
         }
     }
 
@@ -143,6 +166,7 @@ impl InspectorSection {
             InspectorSection::Vm => "vm",
             InspectorSection::Regulation => "regulation",
             InspectorSection::Energy => "energy",
+            InspectorSection::GasCycle => "gas_cycle",
         }
     }
 
@@ -162,6 +186,7 @@ impl InspectorSection {
             InspectorSection::Vm => "inspector-toggle-vm",
             InspectorSection::Regulation => "inspector-toggle-regulation",
             InspectorSection::Energy => "inspector-toggle-energy",
+            InspectorSection::GasCycle => "inspector-toggle-gas",
         }
     }
 
@@ -181,6 +206,7 @@ impl InspectorSection {
             InspectorSection::Vm => "inspector.section.vm",
             InspectorSection::Regulation => "inspector.section.regulation",
             InspectorSection::Energy => "inspector.section.energy",
+            InspectorSection::GasCycle => "gas.title",
         }
     }
 
@@ -204,6 +230,7 @@ impl InspectorSection {
 /// Per-section expand/collapse flags persisted with the UI session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InspectorSectionState {
+    order: [InspectorSection; InspectorSection::COUNT],
     pub(super) collapsed: [bool; InspectorSection::COUNT],
     // Transient selection defaults must not overwrite the saved world layout.
     auto_folded: [bool; InspectorSection::COUNT],
@@ -218,6 +245,7 @@ impl Default for InspectorSectionState {
 impl InspectorSectionState {
     pub fn new() -> Self {
         Self {
+            order: InspectorSection::DISPLAY,
             collapsed: std::array::from_fn(|index| {
                 InspectorSection::ALL[index].default_collapsed()
             }),
@@ -227,6 +255,41 @@ impl InspectorSectionState {
 
     pub fn is_collapsed(&self, section: InspectorSection) -> bool {
         self.collapsed[section.index()] || self.auto_folded[section.index()]
+    }
+
+    pub fn rank(&self, section: InspectorSection) -> usize {
+        self.order
+            .iter()
+            .position(|&s| s == section)
+            .expect("complete inspector order")
+    }
+
+    pub fn move_to(&mut self, source: InspectorSection, target: InspectorSection) {
+        let from = self.rank(source);
+        let to = self.rank(target);
+        if from < to {
+            self.order[from..=to].rotate_left(1);
+        } else if from > to {
+            self.order[to..=from].rotate_right(1);
+        }
+    }
+
+    pub(super) fn order_ids(&self) -> String {
+        self.order.map(InspectorSection::id).join(",")
+    }
+
+    pub(super) fn restore_order(&mut self, value: &str) {
+        let mut next = 0;
+        for section in value
+            .split(',')
+            .filter_map(InspectorSection::from_id)
+            .chain(InspectorSection::DISPLAY)
+        {
+            if !self.order[..next].contains(&section) {
+                self.order[next] = section;
+                next += 1;
+            }
+        }
     }
 
     /// Called only on crossing the world/cell boundary. Switching between
@@ -297,14 +360,18 @@ impl InspectorSectionState {
     /// mutating state so malformed snapshots leave the session unchanged.
     pub fn restore_mask(&mut self, value: &str) -> Result<(), String> {
         let chars: Vec<char> = value.chars().collect();
-        if chars.len() != InspectorSection::COUNT && chars.len() != InspectorSection::LEGACY_COUNT {
+        if !matches!(
+            chars.len(),
+            InspectorSection::COUNT
+                | InspectorSection::PRE_GAS_COUNT
+                | InspectorSection::LEGACY_COUNT
+        ) {
             return Err(format!("invalid inspector_sections mask: {value}"));
         }
         if let Some(ch) = chars.iter().find(|ch| !matches!(ch, '0' | '1')) {
             return Err(format!("invalid inspector_sections character: {ch}"));
         }
-        // Legacy masks cover the first 11 sections in order; newly added
-        // VM/Regulation/Energy sections keep their defaults.
+        // The 11- and 14-bit legacy masks omit newer sections.
         for (index, section) in InspectorSection::ALL.into_iter().enumerate() {
             let collapsed = chars
                 .get(index)

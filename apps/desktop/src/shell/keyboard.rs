@@ -223,6 +223,31 @@ impl DesktopRuntime {
             }
             return;
         }
+        if modifiers.alt
+            && !modifiers.control
+            && !modifiers.platform
+            && self.ui.overlay == Overlay::None
+            && self.ui.focus.focused() == FocusRegion::Inspector
+            && matches!(key, "up" | "down")
+        {
+            let visible = self.visible_inspector_sections();
+            let from = visible
+                .iter()
+                .copied()
+                .find(|s| Some(s.toggle_id()) == focused_key)
+                .unwrap_or(self.ui.inspector_section_focus);
+            let delta = if key == "up" { -1 } else { 1 };
+            if let Some(to) = visible
+                .iter()
+                .position(|&s| s == from)
+                .and_then(|i| i.checked_add_signed(delta))
+                .and_then(|i| visible.get(i))
+            {
+                self.reorder_inspector(from, *to, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if modifiers.alt || modifiers.platform {
             return;
         }

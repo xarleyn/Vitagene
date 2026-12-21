@@ -2,7 +2,67 @@
 use crate::*;
 use vitagene_ui_kit::{InspectorSection as KitInspectorSection, Selectable};
 
+struct SectionDrag(String);
+
+impl gpui::Render for SectionDrag {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_2()
+            .rounded_sm()
+            .bg(rgb(PANEL_ALT))
+            .border_1()
+            .border_color(rgb(CYAN))
+            .text_xs()
+            .text_color(rgb(TEXT))
+            .child(self.0.clone())
+    }
+}
+
 impl DesktopRuntime {
+    pub(crate) fn reorder_inspector(
+        &mut self,
+        from: InspectorSection,
+        to: InspectorSection,
+        cx: &mut Context<Self>,
+    ) {
+        let visible = self.visible_inspector_sections();
+        if from == to || !visible.contains(&from) || !visible.contains(&to) {
+            return;
+        }
+        self.ui.inspector_sections.move_to(from, to);
+        self.ui.inspector_section_focus = from;
+        self.sync_ui_session_file();
+        cx.notify();
+    }
+
+    pub(crate) fn inspector_drop_target(
+        &self,
+        id: InspectorSection,
+        section: Div,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let entity = cx.entity();
+        div()
+            .id(format!("inspector-drop-{}", id.id()))
+            .debug_selector(move || format!("inspector-drop-{}", id.id()))
+            .flex_none()
+            .w_full()
+            .min_w_0()
+            .border_y_2()
+            .border_color(rgb(PANEL))
+            .drag_over::<InspectorSection>(move |style, source, _, _| {
+                if *source == id {
+                    style
+                } else {
+                    style.border_color(rgb(CYAN))
+                }
+            })
+            .on_drop(move |source: &InspectorSection, _, app| {
+                entity.update(app, |this, cx| this.reorder_inspector(*source, id, cx));
+            })
+            .child(section)
+    }
     // ----------------------------------------------------------------------
     // Collapsible inspector sections
     // ----------------------------------------------------------------------
@@ -29,6 +89,9 @@ impl DesktopRuntime {
     pub(crate) fn visible_inspector_sections(&self) -> Vec<InspectorSection> {
         let mut sections = Vec::new();
         let dev = self.ui.visual.dev_mode;
+        if self.frames.gas_report.is_some() {
+            sections.push(InspectorSection::GasCycle);
+        }
         if self.selected_cell_id().is_some() {
             sections.push(InspectorSection::Selection);
             if !self.ui.layout.is_collapsed(PanelId::GenomeViewer) {
@@ -59,6 +122,7 @@ impl DesktopRuntime {
         if dev {
             sections.push(InspectorSection::FrameSource);
         }
+        sections.sort_by_key(|section| self.ui.inspector_sections.rank(*section));
         sections
     }
 
@@ -349,6 +413,7 @@ impl DesktopRuntime {
             InspectorSection::Vm => self.inspector_summary_vm(lang),
             InspectorSection::Regulation => self.inspector_summary_regulation(lang),
             InspectorSection::Energy => self.inspector_summary_energy(lang),
+            InspectorSection::GasCycle => String::new(),
         }
     }
 
@@ -398,32 +463,51 @@ impl DesktopRuntime {
             && self.ui.inspector_section_focus == section;
         let section_handle =
             a11y_ui::a11y_focus_handle(cx, section.toggle_id(), a11y_ui::ControlKind::Button);
-        let hint = tr(lang, "inspector.section.keyboard_hint");
+        let hint = format!(
+            "{} · {}",
+            tr(lang, "inspector.section.keyboard_hint"),
+            tr(lang, "inspector.reorder")
+        );
         let entity = cx.entity();
+        let title = self.inspector_section_title(section);
+        let handle = div()
+            .id(format!("inspector-grip-{}", section.id()))
+            .debug_selector(move || format!("inspector-grip-{}", section.id()))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .items_center()
+            .min_w(px(self.metrics().min_hit_area()))
+            .min_h(px(self.metrics().min_hit_area()))
+            .cursor(gpui::CursorStyle::OpenHand)
+            .text_color(rgb(MUTED))
+            .hover(|s| s.text_color(rgb(CYAN)))
+            .child("⠿")
+            .on_drag(section, move |_, _, _, app| {
+                app.new(|_| SectionDrag(title.clone()))
+            });
+        let compact_hint = if expanded || summary.is_empty() {
+            hint.clone()
+        } else {
+            format!("{summary} · {hint}")
+        };
         let mut header = KitInspectorSection::new(
             section.toggle_id(),
             self.inspector_section_title(section),
             expanded,
         )
         .compact(true)
+        .accessory(handle)
         .selected(focused)
-        .tooltip(if expanded {
-            hint.clone()
-        } else {
-            format!("{summary} · {hint}")
-        })
-        .aria_description(if expanded {
-            hint.clone()
-        } else {
-            format!("{summary} · {hint}")
-        })
+        .tooltip(compact_hint.clone())
+        .aria_description(compact_hint)
         .focus_handle(section_handle)
         .on_toggle(move |_next, _window, app| {
             entity.update(app, |this, cx| {
                 this.toggle_inspector_section(section, cx);
             });
         });
-        if !expanded {
+        if !expanded && !summary.is_empty() {
             header = header.summary(summary);
         }
         header

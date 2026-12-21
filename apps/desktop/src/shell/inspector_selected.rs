@@ -215,7 +215,7 @@ impl DesktopRuntime {
         hud: &Hud,
         view: &SelectedView,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Vec<(InspectorSection, Div)> {
         let lang = self.ui.language;
         let dev_mode = self.ui.visual.dev_mode;
         let selection_summary = self.inspector_section_summary(hud, InspectorSection::Selection);
@@ -304,16 +304,12 @@ impl DesktopRuntime {
             metrics,
             cx,
         );
-        let mut selected = div()
-            .flex()
-            .flex_none()
-            .flex_col()
-            .w_full()
-            .min_w_0()
-            .gap_2()
-            .child(selection_section);
+        let mut selected = vec![(InspectorSection::Selection, selection_section)];
         if !self.ui.layout.is_collapsed(PanelId::GenomeViewer) {
-            selected = selected.child(self.inspector_genome_viewer_section(hud, cx));
+            selected.push((
+                InspectorSection::GenomeViewer,
+                self.inspector_genome_viewer_section(hud, cx),
+            ));
         }
         if !dev_mode {
             return selected;
@@ -572,13 +568,21 @@ impl DesktopRuntime {
         let vm_section = self.inspector_vm_section(hud, cx);
         let regulation_section = self.inspector_regulation_section(hud, cx);
         let energy_section = self.inspector_energy_section(hud, cx);
-        selected
+        let details = div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap_2()
             .child(self.phenotype_block(lang, hud.selected_phenotype.as_ref()))
-            .child(getcell_section)
-            .child(simframe_section)
-            .child(vm_section)
-            .child(regulation_section)
-            .child(energy_section)
+            .child(getcell_section);
+        selected.extend([
+            (InspectorSection::GetCell, details),
+            (InspectorSection::SimFrame, simframe_section),
+            (InspectorSection::Vm, vm_section),
+            (InspectorSection::Regulation, regulation_section),
+            (InspectorSection::Energy, energy_section),
+        ]);
+        selected
     }
 
     pub(crate) fn inspector_unavailable(lang: Language) -> Div {

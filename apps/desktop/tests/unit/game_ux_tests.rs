@@ -702,6 +702,8 @@ fn inspector_sections_defaults_toggle_expand_collapse_all_and_persistence_roundt
     assert!(session.inspector_sections.all_expanded());
 
     // Persist a mixed state through the local session snapshot round-trip.
+    session.inspector_sections.move_to(GasCycle, Camera);
+    session.set_inspector_section_collapsed(GasCycle, true);
     session.set_inspector_section_collapsed(Selection, true);
     session.set_inspector_section_collapsed(GenomeViewer, true);
     assert!(session.toggle_inspector_section(Bonds));
@@ -725,6 +727,18 @@ fn inspector_sections_defaults_toggle_expand_collapse_all_and_persistence_roundt
         );
     }
     assert_eq!(restored.inspector_sections, session.inspector_sections);
+    assert!(restored.inspector_sections.rank(GasCycle) > restored.inspector_sections.rank(Camera));
+    let mut legacy = UiSession::new(Language::En);
+    legacy
+        .restore_local(
+            "inspector_sections=10000000000001\ninspector_order=camera,camera,unknown,gas_cycle\n",
+        )
+        .unwrap();
+    assert!(legacy.is_inspector_section_collapsed(Selection));
+    assert!(legacy.is_inspector_section_collapsed(Energy));
+    assert!(!legacy.is_inspector_section_collapsed(GasCycle));
+    assert_eq!(legacy.inspector_sections.rank(Camera), 0);
+    assert_eq!(legacy.inspector_sections.rank(GasCycle), 1);
 
     // Malformed masks are rejected without mutating existing state.
     let before = restored.inspector_sections.clone();

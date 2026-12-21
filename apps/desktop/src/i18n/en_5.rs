@@ -1,5 +1,9 @@
 pub(super) const EN_5: &[(&str, &str)] = &[
     ("gas.title", "GAS CYCLE"),
+    (
+        "inspector.reorder",
+        "Section reordering with the drag handle or Alt+↑/↓",
+    ),
     ("gas.off", "Gas cycle is off"),
     ("gas.world", "Whole world"),
     ("gas.center", "Camera center"),
