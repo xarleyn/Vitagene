@@ -32,6 +32,11 @@
 | 17 | [17-benchmark-harness.md](17-benchmark-harness.md) | Criterion-харнесс `vitagene-bench`, JSON-схема `vitagene.bench-report` v1, baseline и ограничения |
 | 18 | [18-cell-vfx-animations.md](18-cell-vfx-animations.md) | Событийные VFX-анимации v1: атака, урон, смерть, `TRANSFER` по связи и нейронные сигналы; контракт эфемерных событий, тайминги, LOD, reduced motion, тесты и этапы |
 | 19 | [19-biologist.md](19-biologist.md) | Биолог в OpenCode, управление открытым миром через MCP, подписки и парные опыты в отдельной лаборатории |
+| 20 | [20-world-workshop.md](20-world-workshop.md) | Мастерская миров |
+| 21 | [21-research-grid.md](21-research-grid.md) | Независимые серии миров, перенос заданий и слияние результатов |
+| 22 | [22-evolution-tree.md](22-evolution-tree.md) | Продолжения из общей контрольной точки и сравнение ветвей |
+| 23 | [23-network-genevm.md](23-network-genevm.md) | Один мир на нескольких компьютерах через SSH, сохранение и восстановление |
+| 24 | [24-virtual-cluster.md](24-virtual-cluster.md) | Виртуальные узлы, задержки, повторы и диагностика отказов |
 | — | [isa-v1.md](isa-v1.md) | Нормативный справочник ISA v1: 45 инструкций, кодирование, семантика, faults, стоимость в `u`, ассемблер, наследование |
 | — | [isa-v2.md](isa-v2.md) | Проект ISA v2 (ADR-0023, не реализовано): зарезервированные opcode 45..49 (`NOP/MOV/XOR/SHIFT/RAND`), version-aware план, открытые вопросы |
 | — | [protocol/save-format-v1.md](protocol/save-format-v1.md) | Нормативный формат v1: `.vgo`, `.vgs`, реестр типов, golden-фикстуры |
@@ -111,6 +116,10 @@
 | [0051](adr/0051-wound-closure.md) | Стягивание краёв, доставка строительного материала и восстановление нескольких мест потери | Accepted |
 | [0052](adr/0052-obstacle-contact.md) | Осязание стен и рифов, направление контакта и сохранение реакции | Accepted |
 | [0053](adr/0053-circulation.md) | Кровообращение по живым связям, доставка энергии и вещества к месту дефицита | Accepted |
+| [0054](adr/0054-virtual-cluster.md) | Детерминированная проверка виртуальных узлов одного мира | Accepted |
+| [0055](adr/0055-research-grid.md) | Переносимый план независимых миров | Accepted |
+| [0056](adr/0056-evolution-tree.md) | Парное сравнение продолжений одного мира | Accepted |
+| [0057](adr/0057-network-genevm.md) | Параллельное исполнение GeneVM по SSH | Accepted |
 
 ## Соглашения
 

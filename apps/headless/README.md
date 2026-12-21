@@ -8,6 +8,22 @@
 JSON-сценарии и режим замера пропускной способности (`--bench`). Не зависит от
 `gpui` и `apps/desktop`.
 
+## Распределённые расчёты
+
+- [Один живой мир на нескольких ПК](../../docs/23-network-genevm.md).
+  Ведущий распределяет программы клеток по SSH, собирает намерения и
+  сохраняет полный мир в `.vgs`. Для проверки достаточно двух процессов
+  на одном ПК.
+- [Серии независимых миров](../../docs/21-research-grid.md) и
+  [сравнение ветвей](../../docs/22-evolution-tree.md) доступны через
+  `grid --help` в обычной сборке.
+- [Виртуальные узлы](../../docs/24-virtual-cluster.md) позволяют воспроизвести
+  задержки и отказы без запуска других процессов.
+
+```sh
+cargo run --release --locked -p vitagene-headless --features network-cluster -- cluster run --worker local --worker local --ticks 120 --verify
+```
+
 ## CLI
 
 ```text
@@ -52,7 +68,7 @@ vitagene-headless [OPTIONS]
   --verify-bundle <path>  проверить experiment bundle, файлы и checkpoint
   --verify-report <path>  путь machine-readable verify-report (по умолчанию
                           `<target>.verify.json`)
-  --no-timing             не включать недетерминированный блок `runtime` в манифест
+  --no-timing             исключить время из отчёта, фиксировать время новой точки на эпохе Unix
   --bench                 режим бенчмарка (пассивный HALT-геном, 4096u клетки)
   --help, -h              справка
   --version, -V           версия, commit и build info
