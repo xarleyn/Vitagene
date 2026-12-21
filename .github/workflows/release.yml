@@ -73,25 +73,30 @@ jobs:
             --out-dir dist \
             --os "${{ matrix.platform }}" \
             --arch "${{ matrix.arch }}"
-      - name: Smoke test packaged headless archive
+      - name: Smoke test Windows ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Get-Item -Path dist/vitagene-headless-*-windows-*.zip
+          $smoke = Join-Path $env:RUNNER_TEMP "headless-smoke"
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath "$smoke/package"
+          New-Item -ItemType Directory -Path "$smoke/cwd" | Out-Null
+          Set-Location -LiteralPath "$smoke/cwd"
+          & "$smoke/package/vitagene-headless.exe" --scenario genesis_phototroph.json --ticks 2 --summary-every 0
+      - name: Smoke test Linux tarball
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           smoke="$(mktemp -d)"
           mkdir -p "$smoke/package" "$smoke/cwd"
-          if [ "${{ matrix.platform }}" = "windows" ]; then
-            archive=$(ls dist/vitagene-headless-*-windows-*.zip)
-            unzip -q "$archive" -d "$smoke/package"
-            (cd "$smoke/cwd" && "$smoke/package/vitagene-headless.exe" \
-              --scenario genesis_phototroph.json --ticks 2 --summary-every 0)
-          else
-            archive=$(ls dist/vitagene-headless-*-linux-*.tar.gz)
-            tar -xzf "$archive" -C "$smoke/package"
-            (cd "$smoke/cwd" && "$smoke/package/vitagene-headless" \
-              --scenario genesis_phototroph.json --ticks 2 --summary-every 0)
-          fi
-          cd dist
-          sha256sum -c SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt
+          tar -xzf dist/vitagene-headless-*-linux-*.tar.gz -C "$smoke/package"
+          cd "$smoke/cwd"
+          "$smoke/package/vitagene-headless" --scenario genesis_phototroph.json --ticks 2 --summary-every 0
+      - name: Verify package checksums
+        shell: bash
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt
       - name: Upload release artifacts
         uses: actions/upload-artifact@v7
         with:

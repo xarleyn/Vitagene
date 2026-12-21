@@ -62,7 +62,20 @@ fn run_from(cwd: &Path, binary: &Path, args: &[&str], envs: &[(&str, &str)]) -> 
     for (key, value) in envs {
         command.env(key, value);
     }
-    command.output().expect("run vitagene-headless")
+    // A concurrent fork can briefly inherit the writer for the copied binary.
+    // ETXTBSY means exec never started. Never rerun a completed process.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    loop {
+        match command.output() {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => return result.expect("run vitagene-headless"),
+        }
+    }
 }
 
 fn assert_success(output: &Output, context: &str) -> String {
