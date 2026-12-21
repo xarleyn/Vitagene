@@ -78,6 +78,15 @@ pub(crate) fn commit_checkpoint(
     dir: &str,
     profile: ExportProfile,
 ) -> Result<CheckpointCommit, String> {
+    commit_checkpoint_at(sim, dir, profile, None)
+}
+
+pub(crate) fn commit_checkpoint_at(
+    sim: &Simulation,
+    dir: &str,
+    profile: ExportProfile,
+    created_at: Option<i64>,
+) -> Result<CheckpointCommit, String> {
     let snapshot = match profile {
         ExportProfile::Current => sim.to_snapshot_v2_complete(HEADLESS_WORLD_ID),
         ExportProfile::LegacyV11 => sim.to_snapshot_v2(HEADLESS_WORLD_ID),
@@ -103,10 +112,13 @@ pub(crate) fn commit_checkpoint(
         }
     };
     let engine_build = crate::replay::engine_build_id();
-    let request = CommitRequest::manual(HEADLESS_BRANCH_ID, expected_head, engine_build)
+    let mut request = CommitRequest::manual(HEADLESS_BRANCH_ID, expected_head, engine_build)
         .with_branch_name("headless")
         .with_pinned(true)
         .with_tags(vec!["headless".to_owned(), "reproducibility".to_owned()]);
+    if let Some(time) = created_at {
+        request = request.with_created_at_unix(time);
+    }
     let checkpoint_id = repo
         .commit_snapshot_v2(&snapshot, request)
         .map_err(|error| format!("failed to commit v2 checkpoint in `{dir}`: {error}"))?;

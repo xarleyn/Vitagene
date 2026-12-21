@@ -405,10 +405,12 @@ OPTIONS:\n\
   --leaderboard-min-age <u64> minimum age ticks\n\
   --leaderboard-min-observations <u32> minimum records per group\n\
   --leaderboard-pareto-x <metric> --leaderboard-pareto-y <metric> Pareto axes\n\
-  --no-timing             omit the non-deterministic runtime block from --report-json\n\
+  --no-timing             исключить время из отчёта, фиксировать дату новой точки на эпохе Unix\n\
   --bench                 throughput benchmark mode: passive HALT genome, 4096u cells\n\
   --help, -h              show this help\n\
   --version, -V           print version, commit and build info\n\
+\n\
+  grid --help             серии миров, объединение результатов и сравнение ветвей\n\
 \n\
 REPLAY RUNNER COMMAND (run `vitagene-headless replay --help`):\n\
   replay                  replay/verify external journal from genesis or checkpoint\n\
@@ -419,6 +421,29 @@ MAINTENANCE COMMANDS (run `vitagene-headless <command> --help`):\n\
 \n\
 Exit code 0 on success; nonzero on argument, I/O, simulation, or audit errors.",
         env!("CARGO_PKG_VERSION")
+    );
+}
+
+pub(crate) fn print_grid_help() {
+    println!(
+        "Vitagene — серии независимых миров и сравнение ветвей
+
+  vitagene-headless grid run --scenario <путь> [--scenario <путь> ...]
+      --seeds <1,2,3|1..=3> --ticks <N> --out <каталог>
+      [--jobs N] [--shard I/N] [--resume] [--dry-run]
+  vitagene-headless grid run --plan <plan.json> --out <каталог>
+      [--jobs N] [--shard I/N] [--resume]
+  vitagene-headless grid merge --part <каталог> [--part <каталог> ...] --out <каталог>
+
+План включает сценарии и геномы. Ключ --dry-run сохраняет только plan.json.
+Для нескольких компьютеров передайте каждому один и тот же план и назначьте
+разные части от 1/N до N/N. Для повторного запуска части укажите --resume.
+
+  vitagene-headless grid fork --repo <каталог> --checkpoint <hex|файл.vgs>
+      --branch <имя> --ticks <N> [--journal <файл.jsonl>]
+  vitagene-headless grid compare --repo <каталог> --left <id> --right <id>
+
+Ветви от одной контрольной точки зависимы. Сравнивайте их попарно."
     );
 }
 

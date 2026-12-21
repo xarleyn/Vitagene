@@ -11,7 +11,7 @@ use vitagene_scheduler::{SimConfig, SimSummary, Simulation};
 use crate::assets::AssetResolver;
 use crate::cli::{CliArgs, ExportProfile, print_help};
 use crate::export::{
-    commit_checkpoint, write_artifacts_report, write_experiment_bundle, write_hash_checks,
+    commit_checkpoint_at, write_artifacts_report, write_experiment_bundle, write_hash_checks,
 };
 use crate::manifest::{self, ManifestMeta, RuntimeInfo, build_run_manifest, manifest_to_json};
 use crate::metrics::{build_metrics_series, metrics_to_json};
@@ -226,42 +226,16 @@ fn config_spacing_raw(sim: &Simulation) -> i32 {
     sim.config().initial_spacing.raw()
 }
 
-fn run_normal(args: &CliArgs) -> Result<(), String> {
-    let run_started = Instant::now();
-    if args.lod_out.is_some() && args.lod_level.is_none() {
-        return Err("--lod-out requires --lod-level".to_owned());
-    }
-    if (args.lod_offset.is_some() || args.lod_limit.is_some())
-        && args.lod_level != Some(LodLevel::Cells)
-    {
-        return Err("--lod-offset/--lod-limit require --lod-level 2 (cells)".to_owned());
-    }
-    if args.lod_cell.is_some() && args.lod_level != Some(LodLevel::CellDetail) {
-        return Err("--lod-cell requires --lod-level 3 (cell_detail)".to_owned());
-    }
-    let lod_query = args.lod_level.map(|level| LodQuery {
-        level,
-        offset: args.lod_offset.unwrap_or(0),
-        limit: args.lod_limit.unwrap_or(LOD_DEFAULT_CELL_LIMIT),
-        cell_id: args.lod_cell.map(CellId::new),
-    });
-    if let Some(query) = &lod_query {
-        query
-            .validate()
-            .map_err(|error| format!("invalid LOD query: {error}"))?;
-    }
-    let hash_interval = args.hash_every.unwrap_or(DEFAULT_HASH_CHECK_INTERVAL_TICKS);
-    let hash_cadence = if args.hash_checks.is_some() {
-        Some(
-            HashCheckCadence::new(hash_interval)
-                .map_err(|error| format!("invalid --hash-every: {error}"))?,
-        )
-    } else {
-        if args.hash_every.is_some() {
-            return Err("--hash-every requires --hash-checks".to_owned());
-        }
-        None
-    };
+pub(crate) struct PreparedWorld {
+    pub(crate) sim: Simulation,
+    pub(crate) ticks: u64,
+    summary_every: u64,
+    scenario: Option<ScenarioFile>,
+    founders: Vec<manifest::GenomeRefInfo>,
+}
+
+/// Keep scenario resolution, founder order and CLI overrides identical across runners.
+pub(crate) fn prepare_world(args: &CliArgs) -> Result<PreparedWorld, String> {
     let resolver = AssetResolver::from_env(args.assets_dir.as_deref());
     // Optional scenario JSON (explicit path, asset root, or embedded fixture).
     let (scenario, scenario_dir): (Option<ScenarioFile>, Option<PathBuf>) =
@@ -341,6 +315,58 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
     let mut sim = Simulation::new_with_founders_at(config, &genomes, founder_positions.as_deref())
         .map_err(|error| format!("failed to initialize simulation: {error}"))?;
     args.prepare_export(&mut sim)?;
+    Ok(PreparedWorld {
+        sim,
+        ticks,
+        summary_every,
+        scenario,
+        founders,
+    })
+}
+
+fn run_normal(args: &CliArgs) -> Result<(), String> {
+    let run_started = Instant::now();
+    if args.lod_out.is_some() && args.lod_level.is_none() {
+        return Err("--lod-out requires --lod-level".to_owned());
+    }
+    if (args.lod_offset.is_some() || args.lod_limit.is_some())
+        && args.lod_level != Some(LodLevel::Cells)
+    {
+        return Err("--lod-offset/--lod-limit require --lod-level 2 (cells)".to_owned());
+    }
+    if args.lod_cell.is_some() && args.lod_level != Some(LodLevel::CellDetail) {
+        return Err("--lod-cell requires --lod-level 3 (cell_detail)".to_owned());
+    }
+    let lod_query = args.lod_level.map(|level| LodQuery {
+        level,
+        offset: args.lod_offset.unwrap_or(0),
+        limit: args.lod_limit.unwrap_or(LOD_DEFAULT_CELL_LIMIT),
+        cell_id: args.lod_cell.map(CellId::new),
+    });
+    if let Some(query) = &lod_query {
+        query
+            .validate()
+            .map_err(|error| format!("invalid LOD query: {error}"))?;
+    }
+    let hash_interval = args.hash_every.unwrap_or(DEFAULT_HASH_CHECK_INTERVAL_TICKS);
+    let hash_cadence = if args.hash_checks.is_some() {
+        Some(
+            HashCheckCadence::new(hash_interval)
+                .map_err(|error| format!("invalid --hash-every: {error}"))?,
+        )
+    } else {
+        if args.hash_every.is_some() {
+            return Err("--hash-every requires --hash-checks".to_owned());
+        }
+        None
+    };
+    let PreparedWorld {
+        mut sim,
+        ticks,
+        summary_every,
+        scenario,
+        founders,
+    } = prepare_world(args)?;
     let initial_founder_positions: Vec<Vec2> =
         sim.cells().iter().map(|cell| cell.position).collect();
 
@@ -553,7 +579,10 @@ fn run_normal(args: &CliArgs) -> Result<(), String> {
     let checkpoint_commit = args
         .checkpoint_out
         .as_deref()
-        .map(|dir| commit_checkpoint(&sim, dir, args.export_profile))
+        // The v2 portable container also stores the branch creation timestamp.
+        .map(|dir| {
+            commit_checkpoint_at(&sim, dir, args.export_profile, args.no_timing.then_some(0))
+        })
         .transpose()?;
 
     // Canonical artifacts references (`vitagene.run-artifacts` v1).

@@ -29,7 +29,9 @@ mod assets;
 mod bundle;
 mod cli;
 mod data_dir;
+mod evolution_tree;
 mod export;
+mod grid;
 mod leaderboard;
 mod maintenance;
 mod manifest;
@@ -73,6 +75,10 @@ const HEADLESS_BRANCH_ID: BranchId = BranchId::from_bytes(*b"vitagene-br-0001");
 
 fn main() -> ExitCode {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    match raw_args.split_first() {
+        Some((command, args)) if command == "grid" => return grid_command(args),
+        _ => {}
+    }
     if raw_args.first().map(String::as_str) == Some("replay") {
         let replay_args = raw_args[1..].to_vec();
         let args = match parse_args(replay_args) {
@@ -118,7 +124,30 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(args) {
+    exit_result(run(args))
+}
+
+fn grid_command(args: &[String]) -> ExitCode {
+    if args.is_empty()
+        || args
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
+    {
+        cli::print_grid_help();
+        return ExitCode::SUCCESS;
+    }
+    match args[0].as_str() {
+        "run" | "merge" => exit_result(grid::run(args)),
+        "fork" | "compare" => exit_result(evolution_tree::run(args)),
+        _ => {
+            eprintln!("Неизвестная команда grid `{}`. См. grid --help", args[0]);
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn exit_result(result: Result<(), String>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("error: {message}");
