@@ -59,7 +59,27 @@ impl ContactGrid {
         max_radius: Fx,
         v2: bool,
     ) -> Option<Self> {
-        let periodic = world.boundary() == Boundary::Toroidal;
+        Self::build_in(
+            (world.world_size(), world.boundary()),
+            bodies,
+            order,
+            search_radius,
+            max_radius,
+            v2,
+            |pos| world.normalize_position(pos),
+        )
+    }
+
+    pub(crate) fn build_in(
+        (extent, boundary): (Vec2, Boundary),
+        bodies: &[PhysicsBody],
+        order: &[usize],
+        search_radius: Fx,
+        max_radius: Fx,
+        v2: bool,
+        normalize: impl Fn(Vec2) -> Vec2,
+    ) -> Option<Self> {
+        let periodic = boundary == Boundary::Toroidal;
         let diameter = radius_sum_raw(max_radius, max_radius, v2);
         let size = diameter.max(search_radius.raw() as u32);
         // A short final strip can hide a seam contact one extra bucket away.
@@ -73,24 +93,22 @@ impl ContactGrid {
                 raw.div_ceil(size)
             }
         };
-        let extent = world.world_size();
         let width = count(extent.x);
         let height = count(extent.y);
         let total = u64::from(width) * u64::from(height);
         if total > MAX_DENSE_BUCKETS && !v2 {
             return None;
         }
-        let bounds = world.spatial().extent();
         let coordinates: Vec<Bucket> = bodies
             .iter()
             .map(|body| {
                 if !body.alive {
                     return (0, 0);
                 }
-                let p = if inside(body.pos, bounds) {
+                let p = if inside(body.pos, extent) {
                     body.pos
                 } else {
-                    world.normalize_position(body.pos)
+                    normalize(body.pos)
                 };
                 (
                     (p.x.raw() as u32 / size).min(width - 1),

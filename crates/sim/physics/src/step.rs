@@ -4,7 +4,7 @@ use vitagene_core::{BondId, CellId, Fx, Tick, Vec2};
 use vitagene_world::World;
 
 use crate::body::PhysicsBody;
-use crate::bond::{BondBreakCause, BondRuptureEvent, BondStore};
+use crate::bond::{Bond, BondBreakCause, BondRuptureEvent, BondStore};
 use crate::config::{PHYSICS_SOLVER_VERSION_V2, PhysicsConfig, PhysicsConfigError};
 use crate::contact_grid::{Contact, ContactGrid, inside};
 use crate::math::{
@@ -183,7 +183,6 @@ fn step_physics_impl(
     });
     let flow_at = |i: usize| flows.as_ref().map_or(Vec2::ZERO, |samples| samples[i]);
 
-    let hz = config.tick_hz as i64;
     let mut forces = vec![Vec2::ZERO; body_count];
     let mut ruptured_bonds: Vec<BondRuptureEvent> = Vec::new();
     let mut active_bonds = 0u32;
@@ -233,78 +232,33 @@ fn step_physics_impl(
         }
 
         let delta = world.min_image_delta(bodies[ia].pos, bodies[ib].pos);
-        let dx = delta.x.raw() as i128;
-        let dy = delta.y.raw() as i128;
-        let d_sq = (dx * dx + dy * dy) as u128;
-
-        let over_len = config
-            .bond_overstrain_ratio
-            .saturating_mul(bond.rest_length);
-        let rupture_len = config.bond_rupture_ratio.saturating_mul(bond.rest_length);
-        let over_sq = length_sq_raw(over_len);
-        let rupture_sq = length_sq_raw(rupture_len);
-
-        if d_sq > rupture_sq {
+        let rel_vel = (bodies[ib].vel.saturating_sub(flow_at(ib)))
+            .saturating_sub(bodies[ia].vel.saturating_sub(flow_at(ia)));
+        let outcome = bond_interaction(&bond, delta, rel_vel, config);
+        if let Some(cause) = outcome.cause {
             bonds.remove(bond_id);
             ruptured_bonds.push(BondRuptureEvent {
                 tick,
                 bond_id,
                 cell_a: bond.cell_a,
                 cell_b: bond.cell_b,
-                cause: BondBreakCause::Rupture,
-                strain_ticks: bond.strain_ticks,
+                cause,
+                strain_ticks: outcome.strain_ticks,
             });
             continue;
         }
 
-        if d_sq > over_sq {
-            let next_strain = bond.strain_ticks.saturating_add(1);
-            if next_strain >= config.bond_overstrain_ticks {
-                bonds.remove(bond_id);
-                ruptured_bonds.push(BondRuptureEvent {
-                    tick,
-                    bond_id,
-                    cell_a: bond.cell_a,
-                    cell_b: bond.cell_b,
-                    cause: BondBreakCause::Overstrain,
-                    strain_ticks: next_strain,
-                });
-                continue;
-            }
-            if let Some(stored) = bonds.get_mut(bond_id) {
-                stored.strain_ticks = next_strain;
-            }
-        } else if bond.strain_ticks != 0
+        if outcome.strain_ticks != bond.strain_ticks
             && let Some(stored) = bonds.get_mut(bond_id)
         {
-            stored.strain_ticks = 0;
+            stored.strain_ticks = outcome.strain_ticks;
         }
 
         active_bonds = active_bonds.saturating_add(1);
 
-        let d_raw = d_sq.isqrt();
-        let fallback = deterministic_normal(bond.cell_a, bond.cell_b);
-        let normal = unit_normal_from_raw(delta, d_raw, fallback);
-        let d_fx = Fx::from_raw(d_raw.min(i32::MAX as u128) as i32);
-        let extension = d_fx.saturating_sub(bond.rest_length);
-        let rel_vel = (bodies[ib].vel.saturating_sub(flow_at(ib)))
-            .saturating_sub(bodies[ia].vel.saturating_sub(flow_at(ia)));
-        let v_rel = rel_vel
-            .x
-            .saturating_mul(normal.x)
-            .saturating_add(rel_vel.y.saturating_mul(normal.y));
-        let tension = bond
-            .stiffness
-            .saturating_mul(extension)
-            .saturating_add(bond.damping.saturating_mul(v_rel));
-        let force_a = normal.scale(tension);
-        forces[ia] = forces[ia].saturating_add(force_a);
-        forces[ib] = forces[ib].saturating_sub(force_a);
-        bond_heat_acc = bond_heat_acc.saturating_add(damping_heat_raw(
-            bond.damping,
-            i64::from(v_rel.raw()),
-            config.tick_hz,
-        ));
+        forces[ia] = forces[ia].saturating_add(outcome.force_a);
+        forces[ib] = forces[ib].saturating_sub(outcome.force_a);
+        bond_heat_acc = bond_heat_acc.saturating_add(outcome.heat);
     }
 
     // ---- Contacts (uniform grid, canonical pair order, non-bonded only) ----
@@ -348,55 +302,26 @@ fn step_physics_impl(
                     contacts.reverse();
                 }
 
-                for &Contact {
-                    index: j,
-                    delta,
-                    distance_sq,
-                    radius_sum_raw,
-                } in &contacts
-                {
+                for &contact in &contacts {
+                    let j = contact.index;
                     let id_j = bodies[j].id;
                     if !bonds.is_empty() && bonds.has_bond(id_i, id_j) {
                         // Bonded pairs use bond mechanics only.
                         continue;
                     }
                     contact_pairs = contact_pairs.saturating_add(1);
-                    // The strict overlap test guarantees d < radius_sum_raw.
-                    let d_raw = distance_sq.isqrt() as u32;
-                    let depth = radius_sum_raw - d_raw;
-                    let normal = unit_normal_from_raw(
-                        delta,
-                        u128::from(d_raw),
-                        deterministic_normal(id_i, id_j),
-                    );
                     let rel_vel = (bodies[j].vel.saturating_sub(flow_at(j)))
                         .saturating_sub(bodies[i].vel.saturating_sub(flow_at(i)));
-                    let v_n = rel_vel
-                        .x
-                        .saturating_mul(normal.x)
-                        .saturating_add(rel_vel.y.saturating_mul(normal.y));
-                    let spring = contact_spring(config.contact_stiffness, depth);
-                    let damping = config.contact_damping.saturating_mul(v_n);
-                    let magnitude = spring.saturating_sub(damping).max(Fx::ZERO);
-                    if magnitude > Fx::ZERO {
-                        let force_b = normal.scale(magnitude);
-                        forces[i] = forces[i].saturating_sub(force_b);
-                        forces[j] = forces[j].saturating_add(force_b);
-                        contact_heat_acc = contact_heat_acc.saturating_add(damping_heat_raw(
-                            config.contact_damping,
-                            i64::from(v_n.raw()),
-                            config.tick_hz,
-                        ));
-                    }
+                    let (force_b, heat) = contact_interaction(id_i, id_j, contact, rel_vel, config);
+                    forces[i] = forces[i].saturating_sub(force_b);
+                    forces[j] = forces[j].saturating_add(force_b);
+                    contact_heat_acc = contact_heat_acc.saturating_add(heat);
                 }
             }
         }
     }
 
     // ---- Semi-implicit Euler with serializable remainders ----
-    let one = ONE_RAW as i64;
-    let factor_num = (hz * one) as i128;
-    let drag_denom = factor_num + i128::from(config.drag.raw());
     let extent = world.spatial().extent();
 
     for &index in &order {
@@ -416,73 +341,9 @@ fn step_physics_impl(
                 continue;
             }
         }
-        let rel_old = old_vel.saturating_sub(flow);
-        let speed_sq = (rel_old.x.raw() as i128) * (rel_old.x.raw() as i128)
-            + (rel_old.y.raw() as i128) * (rel_old.y.raw() as i128);
-        drag_heat_acc = drag_heat_acc.saturating_add(drag_heat_raw(
-            bodies[index].mass,
-            config.drag,
-            speed_sq,
-            config.tick_hz,
-        ));
-
-        let mass = bodies[index].mass;
-        let accel = Vec2::new(force.x.saturating_div(mass), force.y.saturating_div(mass));
-        let accel = clamp_vector_magnitude(accel, config.max_acceleration);
-
-        // Velocity kick: v += a / tick_hz with exact remainder carry.
-        let total_kx = i64::from(accel.x.raw()) + i64::from(bodies[index].remainders.vel_x);
-        let (dvx, rem_vx) = div_mod_euclid(total_kx, hz);
-        bodies[index].remainders.vel_x = rem_vx as u32;
-        let total_ky = i64::from(accel.y.raw()) + i64::from(bodies[index].remainders.vel_y);
-        let (dvy, rem_vy) = div_mod_euclid(total_ky, hz);
-        bodies[index].remainders.vel_y = rem_vy as u32;
-
-        let kick_x = i64::from(old_vel.x.raw()) + dvx;
-        let kick_y = i64::from(old_vel.y.raw()) + dvy;
-
-        // Implicit drag relative to flow:
-        // v' = flow + (v_kick - flow) / (1 + drag / tick_hz).
-        let scaled_x = round_div_i128(
-            (i128::from(kick_x) - i128::from(flow.x.raw())) * factor_num,
-            drag_denom,
-        );
-        let scaled_y = round_div_i128(
-            (i128::from(kick_y) - i128::from(flow.y.raw())) * factor_num,
-            drag_denom,
-        );
-        let new_vx = clamp_i128_to_i32(i128::from(flow.x.raw()) + i128::from(scaled_x));
-        let new_vy = clamp_i128_to_i32(i128::from(flow.y.raw()) + i128::from(scaled_y));
-        let new_vel = clamp_vector_magnitude(
-            Vec2::new(Fx::from_raw(new_vx), Fx::from_raw(new_vy)),
-            config.max_speed,
-        );
-        bodies[index].vel = new_vel;
-
-        // Position update: x += v / tick_hz with exact remainder carry.
-        let total_px = i64::from(new_vel.x.raw()) + i64::from(bodies[index].remainders.pos_x);
-        let (dpx, rem_px) = div_mod_euclid(total_px, hz);
-        bodies[index].remainders.pos_x = rem_px as u32;
-        let total_py = i64::from(new_vel.y.raw()) + i64::from(bodies[index].remainders.pos_y);
-        let (dpy, rem_py) = div_mod_euclid(total_py, hz);
-        bodies[index].remainders.pos_y = rem_py as u32;
-
-        let pos = bodies[index].pos;
-        bodies[index].pos = if config.solver_version == PHYSICS_SOLVER_VERSION_V2 {
-            // A valid carry is less than tick_hz, so each displacement
-            // fits in the velocity's Q16.16 domain. The sum may not.
-            world.offset_position(
-                pos,
-                Vec2::new(
-                    Fx::from_raw(clamp_i128_to_i32(i128::from(dpx))),
-                    Fx::from_raw(clamp_i128_to_i32(i128::from(dpy))),
-                ),
-            )
-        } else {
-            let x = clamp_i128_to_i32(i128::from(pos.x.raw()) + i128::from(dpx));
-            let y = clamp_i128_to_i32(i128::from(pos.y.raw()) + i128::from(dpy));
-            world.normalize_position(Vec2::new(Fx::from_raw(x), Fx::from_raw(y)))
-        };
+        let (dx, dy, heat) = integrate(&mut bodies[index], flow, force, config);
+        drag_heat_acc = drag_heat_acc.saturating_add(heat);
+        bodies[index].pos = displaced(world, bodies[index].pos, dx, dy, config);
     }
 
     ruptured_bonds.sort_by_key(|event| (event.bond_id, event.cell_a, event.cell_b));
@@ -507,6 +368,170 @@ fn step_physics_impl(
         total_heat,
         flow_applied: apply_flow,
     })
+}
+
+pub(crate) struct BondInteraction {
+    pub cause: Option<BondBreakCause>,
+    pub strain_ticks: u32,
+    pub force_a: Vec2,
+    pub heat: i128,
+}
+
+pub(crate) fn bond_interaction(
+    bond: &Bond,
+    delta: Vec2,
+    rel_vel: Vec2,
+    config: &PhysicsConfig,
+) -> BondInteraction {
+    let dx = delta.x.raw() as i128;
+    let dy = delta.y.raw() as i128;
+    let d_sq = (dx * dx + dy * dy) as u128;
+    let over_len = config
+        .bond_overstrain_ratio
+        .saturating_mul(bond.rest_length);
+    let rupture_len = config.bond_rupture_ratio.saturating_mul(bond.rest_length);
+    let broken = |cause, strain_ticks| BondInteraction {
+        cause: Some(cause),
+        strain_ticks,
+        force_a: Vec2::ZERO,
+        heat: 0,
+    };
+    if d_sq > length_sq_raw(rupture_len) {
+        return broken(BondBreakCause::Rupture, bond.strain_ticks);
+    }
+    let strain_ticks = if d_sq > length_sq_raw(over_len) {
+        let next = bond.strain_ticks.saturating_add(1);
+        if next >= config.bond_overstrain_ticks {
+            return broken(BondBreakCause::Overstrain, next);
+        }
+        next
+    } else {
+        0
+    };
+    let d_raw = d_sq.isqrt();
+    let normal = unit_normal_from_raw(delta, d_raw, deterministic_normal(bond.cell_a, bond.cell_b));
+    let d_fx = Fx::from_raw(d_raw.min(i32::MAX as u128) as i32);
+    let extension = d_fx.saturating_sub(bond.rest_length);
+    let v_rel = rel_vel
+        .x
+        .saturating_mul(normal.x)
+        .saturating_add(rel_vel.y.saturating_mul(normal.y));
+    let tension = bond
+        .stiffness
+        .saturating_mul(extension)
+        .saturating_add(bond.damping.saturating_mul(v_rel));
+    BondInteraction {
+        cause: None,
+        strain_ticks,
+        force_a: normal.scale(tension),
+        heat: damping_heat_raw(bond.damping, i64::from(v_rel.raw()), config.tick_hz),
+    }
+}
+
+pub(crate) fn contact_interaction(
+    a: CellId,
+    b: CellId,
+    contact: Contact,
+    rel_vel: Vec2,
+    config: &PhysicsConfig,
+) -> (Vec2, i128) {
+    // The strict overlap test guarantees d < radius_sum_raw.
+    let d_raw = contact.distance_sq.isqrt() as u32;
+    let depth = contact.radius_sum_raw - d_raw;
+    let normal = unit_normal_from_raw(contact.delta, u128::from(d_raw), deterministic_normal(a, b));
+    let v_n = rel_vel
+        .x
+        .saturating_mul(normal.x)
+        .saturating_add(rel_vel.y.saturating_mul(normal.y));
+    let spring = contact_spring(config.contact_stiffness, depth);
+    let damping = config.contact_damping.saturating_mul(v_n);
+    let magnitude = spring.saturating_sub(damping).max(Fx::ZERO);
+    if magnitude == Fx::ZERO {
+        return (Vec2::ZERO, 0);
+    }
+    (
+        normal.scale(magnitude),
+        damping_heat_raw(config.contact_damping, i64::from(v_n.raw()), config.tick_hz),
+    )
+}
+
+/// Shared semi-implicit Euler kernel. Validated callers supply a nonzero
+/// tick rate and positive mass. Keep wide displacement until normalization.
+pub(crate) fn integrate(
+    body: &mut PhysicsBody,
+    flow: Vec2,
+    force: Vec2,
+    config: &PhysicsConfig,
+) -> (i64, i64, i128) {
+    let hz = config.tick_hz as i64;
+    let factor_num = (hz * ONE_RAW as i64) as i128;
+    let drag_denom = factor_num + i128::from(config.drag.raw());
+    let old_vel = body.vel;
+    let rel_old = old_vel.saturating_sub(flow);
+    let speed_sq = (rel_old.x.raw() as i128) * (rel_old.x.raw() as i128)
+        + (rel_old.y.raw() as i128) * (rel_old.y.raw() as i128);
+    let mass = body.mass;
+    let heat = drag_heat_raw(mass, config.drag, speed_sq, config.tick_hz);
+    let accel = Vec2::new(force.x.saturating_div(mass), force.y.saturating_div(mass));
+    let accel = clamp_vector_magnitude(accel, config.max_acceleration);
+
+    // Velocity kick: v += a / tick_hz with exact remainder carry.
+    let total_kx = i64::from(accel.x.raw()) + i64::from(body.remainders.vel_x);
+    let (dvx, rem_vx) = div_mod_euclid(total_kx, hz);
+    body.remainders.vel_x = rem_vx as u32;
+    let total_ky = i64::from(accel.y.raw()) + i64::from(body.remainders.vel_y);
+    let (dvy, rem_vy) = div_mod_euclid(total_ky, hz);
+    body.remainders.vel_y = rem_vy as u32;
+
+    let kick_x = i64::from(old_vel.x.raw()) + dvx;
+    let kick_y = i64::from(old_vel.y.raw()) + dvy;
+
+    // Implicit drag relative to flow:
+    // v' = flow + (v_kick - flow) / (1 + drag / tick_hz).
+    let scaled_x = round_div_i128(
+        (i128::from(kick_x) - i128::from(flow.x.raw())) * factor_num,
+        drag_denom,
+    );
+    let scaled_y = round_div_i128(
+        (i128::from(kick_y) - i128::from(flow.y.raw())) * factor_num,
+        drag_denom,
+    );
+    let new_vx = clamp_i128_to_i32(i128::from(flow.x.raw()) + i128::from(scaled_x));
+    let new_vy = clamp_i128_to_i32(i128::from(flow.y.raw()) + i128::from(scaled_y));
+    let new_vel = clamp_vector_magnitude(
+        Vec2::new(Fx::from_raw(new_vx), Fx::from_raw(new_vy)),
+        config.max_speed,
+    );
+    body.vel = new_vel;
+
+    // Position update: x += v / tick_hz with exact remainder carry.
+    let total_px = i64::from(new_vel.x.raw()) + i64::from(body.remainders.pos_x);
+    let (dpx, rem_px) = div_mod_euclid(total_px, hz);
+    body.remainders.pos_x = rem_px as u32;
+    let total_py = i64::from(new_vel.y.raw()) + i64::from(body.remainders.pos_y);
+    let (dpy, rem_py) = div_mod_euclid(total_py, hz);
+    body.remainders.pos_y = rem_py as u32;
+    (dpx, dpy, heat)
+}
+
+/// Apply the same historical narrowing and boundary policy to local and
+/// remote Euler displacements.
+pub fn displaced(world: &World, pos: Vec2, dpx: i64, dpy: i64, config: &PhysicsConfig) -> Vec2 {
+    if config.solver_version == PHYSICS_SOLVER_VERSION_V2 {
+        // A valid carry is less than tick_hz, so each displacement
+        // fits in the velocity's Q16.16 domain. The sum may not.
+        world.offset_position(
+            pos,
+            Vec2::new(
+                Fx::from_raw(clamp_i128_to_i32(i128::from(dpx))),
+                Fx::from_raw(clamp_i128_to_i32(i128::from(dpy))),
+            ),
+        )
+    } else {
+        let x = clamp_i128_to_i32(i128::from(pos.x.raw()) + i128::from(dpx));
+        let y = clamp_i128_to_i32(i128::from(pos.y.raw()) + i128::from(dpy));
+        world.normalize_position(Vec2::new(Fx::from_raw(x), Fx::from_raw(y)))
+    }
 }
 
 fn contact_spring(stiffness: Fx, depth_raw: u32) -> Fx {

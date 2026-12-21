@@ -15,6 +15,8 @@ mod bond;
 mod config;
 mod contact_grid;
 mod math;
+#[cfg(feature = "virtual-cluster")]
+pub mod regional;
 mod step;
 
 pub use body::{PhysicsBody, PhysicsRemainders};

@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+virtual-cluster = []
+
 [dependencies]
 vitagene-core.workspace = true
 vitagene-world.workspace = true
