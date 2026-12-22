@@ -670,7 +670,7 @@ impl DesktopRuntime {
             TimelineTab::Milestones => self.timeline_milestones_section(lang, cx),
             TimelineTab::EventLog => self.timeline_event_log_section(lang, cx),
             TimelineTab::Timeline => self.timeline_timeline_section(lang, cx),
-            TimelineTab::Chronicle => self.timeline_chronicle_section(lang),
+            TimelineTab::Chronicle => self.timeline_chronicle_section(lang, cx),
         };
         let card = div()
             .id("timeline-overlay")

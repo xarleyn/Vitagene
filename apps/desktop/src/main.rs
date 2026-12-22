@@ -106,6 +106,17 @@ mod lan;
 mod leaderboard_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 mod leaderboard_ui;
+mod lineage_explorer;
+#[cfg(test)]
+#[path = "../tests/unit/lineage_explorer_tests.rs"]
+mod lineage_explorer_tests;
+mod lineage_explorer_ui;
+#[cfg(test)]
+#[path = "../tests/unit/lineage_explorer_ui_tests.rs"]
+mod lineage_explorer_ui_tests;
+#[cfg(test)]
+#[path = "../tests/unit/lineage_real_host_tests.rs"]
+mod lineage_real_host_tests;
 mod localize;
 #[cfg(test)]
 #[path = "../tests/unit/navigation_tests.rs"]
@@ -225,8 +236,9 @@ use world_viewport::{SelectionRef, SelectionState, SharedViewport, WorldViewport
 // shared UI-kit crate; keep the historical short names used by desktop views.
 pub(crate) use vitagene_ui_kit::theme::{
     TOKEN_AMBER as AMBER, TOKEN_BG as BG, TOKEN_CYAN as CYAN, TOKEN_LINE as LINE,
-    TOKEN_MUTED as MUTED, TOKEN_PANEL as PANEL, TOKEN_PANEL_ALT as PANEL_ALT, TOKEN_TEAL as TEAL,
-    TOKEN_TEXT as TEXT, TOKEN_VIEWPORT_BG as VIEWPORT_BG,
+    TOKEN_MAGENTA as MAGENTA, TOKEN_MUTED as MUTED, TOKEN_PANEL as PANEL,
+    TOKEN_PANEL_ALT as PANEL_ALT, TOKEN_TEAL as TEAL, TOKEN_TEXT as TEXT,
+    TOKEN_VIEWPORT_BG as VIEWPORT_BG,
 };
 
 /// Converts a 100%-scale pixel metric into rem units. The window rem size is
@@ -1017,6 +1029,11 @@ pub(crate) struct DetachedPanels {
     pub(crate) genome_editor: DetachedPanelSlot,
 }
 
+/// Captured promoter-slider track bounds (window coordinates).
+pub(crate) type LineageSliderBoundsCell = Rc<RefCell<Option<(f32, f32, f32, f32)>>>;
+/// Captured energy-chart plot bounds (window coordinates).
+pub(crate) type LineageChartBoundsCell = Rc<RefCell<Option<(f32, f32, f32, f32)>>>;
+
 struct DesktopRuntime {
     bridge: SimBridge,
     focus_handle: gpui::FocusHandle,
@@ -1100,6 +1117,24 @@ struct DesktopRuntime {
     /// Standalone Leaderboard / Hall of Fame panel + v2 query correlation
     /// (VIT-142).
     leaderboard: leaderboard_ui::LeaderboardDesktopState,
+    /// Cell lineage explorer screen state (VIT-258…VIT-262). Read-only,
+    /// UI-local selection and correlated protocol v2.4 requests.
+    lineage: lineage_explorer::LineageScreenState,
+    /// Active map pan drag (window coordinates of the last pointer position).
+    lineage_pan_drag: Option<(f32, f32)>,
+    /// Captured map viewport dimensions from the last map canvas prepaint.
+    lineage_map_viewport: Rc<RefCell<(f32, f32)>>,
+    /// Captured promoter slider track bounds (window coordinates).
+    lineage_slider_bounds: LineageSliderBoundsCell,
+    /// Captured energy chart plot bounds (window coordinates).
+    lineage_chart_bounds: LineageChartBoundsCell,
+    /// True while dragging the promoter energy slider.
+    lineage_slider_drag: bool,
+    /// Expanded CareerCounters biography rows in the lineage passport.
+    lineage_career_expanded: std::collections::BTreeMap<u64, bool>,
+    /// Persistent journal list scroll handle (preserved across mode switches).
+    lineage_journal_scroll: gpui::ScrollHandle,
+    lineage_scrolls: lineage_explorer_ui::LineageScrollHandles,
     /// AI Activity / Interventions panel state (VIT-65 desktop flow).
     interventions: InterventionsState,
     /// AI Activity & provenance read-only panel + approvals/revocation state (VIT-73).

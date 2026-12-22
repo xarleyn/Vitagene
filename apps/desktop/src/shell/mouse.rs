@@ -57,6 +57,9 @@ impl DesktopRuntime {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.lineage_root_mouse_move(event, cx) {
+            return;
+        }
         let Some(drag) = self.panel_drag else {
             return;
         };
@@ -100,6 +103,10 @@ impl DesktopRuntime {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.button == MouseButton::Left && self.lineage_root_mouse_up(cx) {
+            cx.stop_propagation();
+            return;
+        }
         if event.button == MouseButton::Left && self.panel_drag.is_some() {
             self.panel_drag = None;
             self.sync_ui_session_file();
@@ -446,6 +453,11 @@ impl DesktopRuntime {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Overlays fully own the wheel: nothing over any overlay area (map,
+        // panels, chart, header or non-scrollable margins) may zoom the world.
+        if self.ui.overlay != Overlay::None || self.pending_close_prompt.is_some() {
+            return;
+        }
         let Some(local) = self.local_point(event.position) else {
             return;
         };
@@ -485,6 +497,9 @@ impl DesktopRuntime {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.ui.overlay != Overlay::None || self.pending_close_prompt.is_some() {
+            return;
+        }
         let Some(local) = self.local_point(event.position) else {
             return;
         };

@@ -794,6 +794,7 @@ impl DesktopRuntime {
             Overlay::Nexus => Some(self.nexus_overlay(window, cx)),
             Overlay::Help => Some(self.help_overlay(cx)),
             Overlay::Leaderboard => Some(self.leaderboard_overlay(window, cx)),
+            Overlay::LineageExplorer => Some(self.lineage_overlay(window, cx)),
         }
     }
 }

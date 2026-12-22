@@ -422,6 +422,10 @@ impl DesktopRuntime {
     }
 
     pub(crate) fn handle_v2_reply(&mut self, reply: V2Reply, now: Instant) {
+        if self.lineage.is_pending(reply.request_id) {
+            self.lineage_on_v2_reply(reply);
+            return;
+        }
         if self.leaderboard.pending.contains_key(&reply.request_id) {
             self.leaderboard.incoming.push(reply);
             self.poll_requested = true;

@@ -914,11 +914,11 @@ fn query_registries_are_permanent_and_disjoint() {
     assert_eq!(SIM_V2_QUERY_PROTOCOL_MINOR, 1);
     assert_eq!(SIM_V2_QUERY_ID_START, 0x4001);
     assert_eq!(SIM_V2_QUERY_ID_V1_END, 0x4008);
-    assert_eq!(SIM_V2_QUERY_ID_IMPLEMENTED_END, 0x400E);
+    assert_eq!(SIM_V2_QUERY_ID_IMPLEMENTED_END, 0x4014);
     assert_eq!(SIM_V2_QUERY_ID_END, 0x4FFF);
     assert_eq!(SIM_V2_QUERY_RESULT_ID_START, 0x5001);
     assert_eq!(SIM_V2_QUERY_RESULT_ID_V1_END, 0x5008);
-    assert_eq!(SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END, 0x500E);
+    assert_eq!(SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END, 0x5014);
     assert_eq!(SIM_V2_QUERY_RESULT_ID_END, 0x5FFF);
 
     let expected_queries = [
@@ -944,6 +944,16 @@ fn query_registries_are_permanent_and_disjoint() {
             "GetGenomeScorecard",
         ),
         (SimV2QueryId::GetEnergyLedger, 0x400E, "GetEnergyLedger"),
+        (SimV2QueryId::GetLineageMap, 0x400F, "GetLineageMap"),
+        (SimV2QueryId::GetLineageJournal, 0x4010, "GetLineageJournal"),
+        (SimV2QueryId::CompareGenomes, 0x4011, "CompareGenomes"),
+        (SimV2QueryId::EvaluatePromoters, 0x4012, "EvaluatePromoters"),
+        (
+            SimV2QueryId::GetLineageRelationship,
+            0x4013,
+            "GetLineageRelationship",
+        ),
+        (SimV2QueryId::GetLineageHead, 0x4014, "GetLineageHead"),
     ];
     assert_eq!(SimV2QueryId::ALL.len(), expected_queries.len());
     let mut seen = BTreeSet::new();
@@ -993,6 +1003,28 @@ fn query_registries_are_permanent_and_disjoint() {
             "GenomeScorecard",
         ),
         (SimV2QueryResultType::EnergyLedger, 0x500E, "EnergyLedger"),
+        (SimV2QueryResultType::LineageMap, 0x500F, "LineageMap"),
+        (
+            SimV2QueryResultType::LineageJournal,
+            0x5010,
+            "LineageJournal",
+        ),
+        (
+            SimV2QueryResultType::GenomeComparison,
+            0x5011,
+            "GenomeComparison",
+        ),
+        (
+            SimV2QueryResultType::PromoterEvaluation,
+            0x5012,
+            "PromoterEvaluation",
+        ),
+        (
+            SimV2QueryResultType::LineageRelationship,
+            0x5013,
+            "LineageRelationship",
+        ),
+        (SimV2QueryResultType::LineageHead, 0x5014, "LineageHead"),
     ];
     assert_eq!(SimV2QueryResultType::ALL.len(), expected_results.len());
     for (id, raw, name) in expected_results {
@@ -1017,8 +1049,8 @@ fn query_registries_are_permanent_and_disjoint() {
     }
 
     for reserved in [
-        0x0000u16, 0x0001, 0x000F, 0x0201, 0x0202, 0x3001, 0x3003, 0x3004, 0x3FFF, 0x4000, 0x400F,
-        0x4FFF, 0x5000, 0x500F, 0x5FFF, 0x1001, 0x100A, 0x2001,
+        0x0000u16, 0x0001, 0x000F, 0x0201, 0x0202, 0x3001, 0x3003, 0x3004, 0x3FFF, 0x4000, 0x4015,
+        0x4FFF, 0x5000, 0x5015, 0x5FFF, 0x1001, 0x100A, 0x2001,
     ] {
         assert!(
             SimV2QueryId::from_u16(reserved).is_err(),
@@ -1039,11 +1071,11 @@ fn query_registries_are_permanent_and_disjoint() {
         &[0x0203, 0x0204],
         &[
             0x4001, 0x4002, 0x4003, 0x4004, 0x4005, 0x4006, 0x4007, 0x4008, 0x4009, 0x400A, 0x400B,
-            0x400C, 0x400D, 0x400E,
+            0x400C, 0x400D, 0x400E, 0x400F, 0x4010, 0x4011, 0x4012, 0x4013, 0x4014,
         ],
         &[
             0x5001, 0x5002, 0x5003, 0x5004, 0x5005, 0x5006, 0x5007, 0x5008, 0x5009, 0x500A, 0x500B,
-            0x500C, 0x500D, 0x500E,
+            0x500C, 0x500D, 0x500E, 0x500F, 0x5010, 0x5011, 0x5012, 0x5013, 0x5014,
         ],
         &[1, 2, 3, 4, 5],
         &[1, 2, 3, 4, 5, 6],
@@ -1316,7 +1348,7 @@ fn framing_versions_unknown_ids_and_malformed_bytes_are_rejected() {
     ));
 
     // Unknown / reserved / foreign query IDs at offset 88..90.
-    for bad in [0x4000u16, 0x400F, 0x4FFF, 0x3001, 0x1001, 0x2001, 0x0001] {
+    for bad in [0x4000u16, 0x4015, 0x4FFF, 0x3001, 0x1001, 0x2001, 0x0001] {
         assert!(
             matches!(
                 SimV2QueryMessage::decode(&patched(&request, 88, &bad.to_le_bytes())),
@@ -1384,10 +1416,10 @@ fn reply_status_body_and_result_compatibility_are_enforced() {
 
     // Unknown echoed query ID.
     let mut unknown_query = good.clone();
-    unknown_query.message_type = 0x400F;
+    unknown_query.message_type = 0x4015;
     assert!(matches!(
         unknown_query.validate(),
-        Err(ProtocolError::UnknownMessageType(0x400F))
+        Err(ProtocolError::UnknownMessageType(0x4015))
     ));
 
     // Rejected/Failed must carry an Error body.

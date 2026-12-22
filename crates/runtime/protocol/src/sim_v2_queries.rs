@@ -390,6 +390,9 @@ mod field;
 mod leaderboard;
 mod limits;
 mod lineage;
+mod lineage_explorer;
+#[cfg(feature = "lineage-fixtures")]
+mod lineage_fixture;
 mod message;
 mod milestones;
 mod milestones_result;
@@ -409,6 +412,9 @@ pub use field::*;
 pub use leaderboard::*;
 pub use limits::*;
 pub use lineage::*;
+pub use lineage_explorer::*;
+#[cfg(feature = "lineage-fixtures")]
+pub use lineage_fixture::*;
 pub use message::*;
 pub use milestones::*;
 pub use milestones_result::*;

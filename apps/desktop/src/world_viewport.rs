@@ -463,6 +463,7 @@ pub struct WorldViewport {
     palette: [Rgba; PALETTE_SLOTS as usize],
     lod_config: LodConfig,
     diagnostic_labels: bool,
+    defer_overview_fit: bool,
     style: StyleRefinement,
 }
 
@@ -487,12 +488,18 @@ impl WorldViewport {
             palette,
             lod_config,
             diagnostic_labels: false,
+            defer_overview_fit: false,
             style: StyleRefinement::default(),
         }
     }
 
     pub(crate) fn diagnostic_labels(mut self, enabled: bool) -> Self {
         self.diagnostic_labels = enabled;
+        self
+    }
+
+    pub(crate) fn defer_overview_fit(mut self, defer: bool) -> Self {
+        self.defer_overview_fit = defer;
         self
     }
 }
@@ -556,7 +563,11 @@ impl Element for WorldViewport {
             shared.has_bounds = true;
             shared.view_size = view_size;
             let previous_camera = shared.camera;
-            shared.layout_camera();
+            // While the genealogy is being resized the world is a backdrop.
+            // Re-evaluate only the final visible layout when it returns.
+            if !self.defer_overview_fit || !shared.camera_fitted {
+                shared.layout_camera();
+            }
             if previous_camera != shared.camera {
                 window.request_animation_frame();
             }

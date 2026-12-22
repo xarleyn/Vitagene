@@ -91,8 +91,8 @@ fn energy_ledger_registry_and_minor_are_additive() {
         SimV2QueryResultType::EnergyLedger.query_id(),
         SimV2QueryId::GetEnergyLedger
     );
-    assert_eq!(SIM_V2_QUERY_ID_IMPLEMENTED_END, 0x400E);
-    assert_eq!(SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END, 0x500E);
+    assert_eq!(SIM_V2_QUERY_ID_IMPLEMENTED_END, 0x4014);
+    assert_eq!(SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END, 0x5014);
     // Existing rounds keep their permanent IDs/minors.
     assert_eq!(SimV2QueryId::GetCellVm.protocol_minor(), 1);
     assert_eq!(SimV2QueryId::GetPhenotypeTable.protocol_minor(), 1);

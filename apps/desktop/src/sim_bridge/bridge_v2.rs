@@ -135,6 +135,40 @@ impl SimBridge {
         lock(&self.shared).v2_results.drain(..).collect()
     }
 
+    /// Waits (bounded) for any reply matching `request_ids` and removes only
+    /// that reply from the shared queue; all other replies remain queued for
+    /// the regular UI poll. Used to keep one live lineage generation coherent
+    /// on a fast-running host without waiting for the next animation frame.
+    pub fn wait_v2_reply_any(
+        &self,
+        request_ids: &[u128],
+        timeout: std::time::Duration,
+    ) -> Option<V2Reply> {
+        if request_ids.is_empty() {
+            return None;
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            {
+                let mut shared = lock(&self.shared);
+                if let Some(index) = shared
+                    .v2_results
+                    .iter()
+                    .position(|reply| request_ids.contains(&reply.request_id))
+                {
+                    return shared.v2_results.remove(index);
+                }
+                if shared.worker_stopped {
+                    return None;
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::yield_now();
+        }
+    }
+
     /// Submits one read-only protocol v2.1 query payload; returns the
     /// client-generated correlation `request_id`. Results arrive through
     /// `take_v2_results` as typed `V2BridgeResult` variants or typed
@@ -302,6 +336,60 @@ impl SimBridge {
         cell_id: u64,
     ) -> Result<u128, V2BridgeError> {
         self.v2_query_phenotype(snapshot, PhenotypeTargetV1::Cell { cell_id })
+    }
+
+    /// `GetLineageHead` (0x4014): current committed snapshot head for one
+    /// lineage screen generation (VIT-257). Read-only; never advances/mutates.
+    pub fn v2_query_lineage_head(
+        &self,
+        query: GetLineageHeadQueryV1,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetLineageHead(Box::new(query)))
+    }
+
+    /// `GetLineageMap` (0x400F): bounded lineage map around one cell plus
+    /// passport, energy series, family summary and completeness (VIT-252).
+    /// Read-only and snapshot-bound; never advances or mutates the world.
+    pub fn v2_query_lineage_map(&self, query: GetLineageMapQueryV1) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetLineageMap(Box::new(query)))
+    }
+
+    /// `GetLineageJournal` (0x4010): paged family journal events with branch
+    /// lanes and explicit completeness boundaries (VIT-252). Read-only.
+    pub fn v2_query_lineage_journal(
+        &self,
+        query: GetLineageJournalQueryV1,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetLineageJournal(Box::new(query)))
+    }
+
+    /// `CompareGenomes` (0x4011): full structural genome comparison page
+    /// (genes, instruction diffs, constants, noncoding, mutator locus).
+    /// Read-only; never ranks fitness or mutates the world.
+    pub fn v2_compare_genomes(
+        &self,
+        query: CompareLineageGenomesQueryV1,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::CompareGenomes(Box::new(query)))
+    }
+
+    /// `EvaluatePromoters` (0x4012): evaluates 1–2 promoters against a shared
+    /// player-supplied ENERGY input. This sends no commands or steps and never
+    /// applies a program to the world.
+    pub fn v2_evaluate_promoters(
+        &self,
+        query: EvaluateLineagePromotersQueryV1,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::EvaluatePromoters(Box::new(query)))
+    }
+
+    /// `GetLineageRelationship` (0x4013): nearest confirmed common ancestors
+    /// for a pair of cells, keeping ambiguity and archive gaps explicit.
+    pub fn v2_query_lineage_relationship(
+        &self,
+        query: GetLineageRelationshipQueryV1,
+    ) -> Result<u128, V2BridgeError> {
+        self.v2_query(SimV2QueryPayloadV1::GetLineageRelationship(Box::new(query)))
     }
 
     /// `GetPhenotypeTable` (0x400A): compact per-cell phenotype slots for the

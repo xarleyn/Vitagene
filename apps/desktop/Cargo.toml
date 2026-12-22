@@ -30,5 +30,6 @@ vitagene-mcp.workspace = true
 vitagene-ui-leaderboard.workspace = true
 
 [dev-dependencies]
+vitagene-protocol = { workspace = true, features = ["lineage-fixtures"] }
 criterion = "=0.8.2"
 gpui = { workspace = true, features = ["test-support"] }

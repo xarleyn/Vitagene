@@ -117,6 +117,20 @@ pub struct CapturedDeath {
     pub radius_q16_16: i32,
 }
 
+/// Successful horizontal gene transfer (integration or crossover conjugation)
+/// observed during a tick. Ephemeral observation only; not persisted and never
+/// affects simulation rules, RNG or `state_hash`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedGeneTransfer {
+    pub tick: u64,
+    pub recipient_cell: CellId,
+    pub donor_cell: CellId,
+    pub recipient_genome: GenomeId,
+    pub donor_genome: GenomeId,
+    pub child_genome: GenomeId,
+    pub crossover: bool,
+}
+
 /// Successful accessory conjugation/crossover observed during a tick
 /// (ephemeral capture; not persisted in snapshots or `state_hash`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -307,6 +321,7 @@ pub struct TickCapture {
     pub transmission_fires: Vec<CapturedTransmissionFire>,
     pub transmission_plasticity: Vec<CapturedTransmissionPlasticity>,
     pub conjugations: Vec<CapturedConjugation>,
+    pub gene_transfers: Vec<CapturedGeneTransfer>,
 }
 
 impl TickCapture {

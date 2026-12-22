@@ -125,8 +125,10 @@ impl DesktopRuntime {
         } else {
             label.clone()
         };
+        let debug_key = key.clone();
         let button = div()
             .id(id)
+            .debug_selector(move || debug_key.clone())
             .min_w_0()
             .min_h(px(24.0))
             .overflow_hidden()

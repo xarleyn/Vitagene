@@ -21,9 +21,13 @@ pub const SIM_V2_QUERY_ID_V1_END: u16 = 0x4008;
 /// Last query ID implemented by this codec (includes the additive phenotype
 /// extension `GetPhenotype = 0x4009`, `GetPhenotypeTable = 0x400A`, the
 /// VIT-140 leaderboard extension `GetCellScorecard = 0x400B`,
-/// `GetGenomeLeaderboard = 0x400C`, `GetGenomeScorecard = 0x400D` and the
-/// VIT-29 energy ledger query `GetEnergyLedger = 0x400E`).
-pub const SIM_V2_QUERY_ID_IMPLEMENTED_END: u16 = 0x400E;
+/// `GetGenomeLeaderboard = 0x400C`, `GetGenomeScorecard = 0x400D`,
+/// the VIT-29 energy ledger query `GetEnergyLedger = 0x400E` and the VIT-252
+/// lineage explorer queries `GetLineageMap = 0x400F`,
+/// `GetLineageJournal = 0x4010`, `CompareGenomes = 0x4011`,
+/// `EvaluatePromoters = 0x4012`, `GetLineageRelationship = 0x4013`,
+/// `GetLineageHead = 0x4014`).
+pub const SIM_V2_QUERY_ID_IMPLEMENTED_END: u16 = 0x4014;
 /// Last query ID in the reserved query namespace.
 pub const SIM_V2_QUERY_ID_END: u16 = 0x4FFF;
 /// First result type ID implemented by this codec.
@@ -33,9 +37,12 @@ pub const SIM_V2_QUERY_RESULT_ID_V1_END: u16 = 0x5008;
 /// Last result type ID implemented by this codec (includes the additive
 /// phenotype extension `Phenotype = 0x5009`, `PhenotypeTable = 0x500A`, the
 /// VIT-140 leaderboard results `CellScorecard = 0x500B`,
-/// `GenomeLeaderboard = 0x500C`, `GenomeScorecard = 0x500D` and the VIT-29
-/// `EnergyLedger = 0x500E` result).
-pub const SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END: u16 = 0x500E;
+/// `GenomeLeaderboard = 0x500C`, `GenomeScorecard = 0x500D`, the VIT-29
+/// `EnergyLedger = 0x500E` result and the VIT-252 lineage explorer results
+/// `LineageMap = 0x500F`, `LineageJournal = 0x5010`,
+/// `GenomeComparison = 0x5011`, `PromoterEvaluation = 0x5012`,
+/// `LineageRelationship = 0x5013`, `LineageHead = 0x5014`).
+pub const SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END: u16 = 0x5014;
 /// Last result type ID in the reserved result namespace.
 pub const SIM_V2_QUERY_RESULT_ID_END: u16 = 0x5FFF;
 

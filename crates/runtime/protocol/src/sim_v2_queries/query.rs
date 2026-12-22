@@ -349,6 +349,12 @@ pub enum SimV2QueryPayloadV1 {
     GetGenomeLeaderboard(Box<LeaderboardQueryV1>),
     GetGenomeScorecard(Box<LeaderboardQueryV1>),
     GetEnergyLedger(Box<GetEnergyLedgerQueryV1>),
+    GetLineageMap(Box<GetLineageMapQueryV1>),
+    GetLineageJournal(Box<GetLineageJournalQueryV1>),
+    CompareGenomes(Box<CompareLineageGenomesQueryV1>),
+    EvaluatePromoters(Box<EvaluateLineagePromotersQueryV1>),
+    GetLineageRelationship(Box<GetLineageRelationshipQueryV1>),
+    GetLineageHead(Box<GetLineageHeadQueryV1>),
 }
 
 impl SimV2QueryPayloadV1 {
@@ -369,6 +375,12 @@ impl SimV2QueryPayloadV1 {
             Self::GetGenomeLeaderboard(_) => SimV2QueryId::GetGenomeLeaderboard,
             Self::GetGenomeScorecard(_) => SimV2QueryId::GetGenomeScorecard,
             Self::GetEnergyLedger(_) => SimV2QueryId::GetEnergyLedger,
+            Self::GetLineageMap(_) => SimV2QueryId::GetLineageMap,
+            Self::GetLineageJournal(_) => SimV2QueryId::GetLineageJournal,
+            Self::CompareGenomes(_) => SimV2QueryId::CompareGenomes,
+            Self::EvaluatePromoters(_) => SimV2QueryId::EvaluatePromoters,
+            Self::GetLineageRelationship(_) => SimV2QueryId::GetLineageRelationship,
+            Self::GetLineageHead(_) => SimV2QueryId::GetLineageHead,
         }
     }
 
@@ -389,6 +401,12 @@ impl SimV2QueryPayloadV1 {
             | Self::GetGenomeLeaderboard(q)
             | Self::GetGenomeScorecard(q) => &q.snapshot,
             Self::GetEnergyLedger(q) => &q.snapshot,
+            Self::GetLineageMap(q) => &q.snapshot,
+            Self::GetLineageJournal(q) => &q.snapshot,
+            Self::CompareGenomes(q) => &q.snapshot,
+            Self::EvaluatePromoters(q) => &q.snapshot,
+            Self::GetLineageRelationship(q) => &q.snapshot,
+            Self::GetLineageHead(q) => &q.snapshot,
         }
     }
 
@@ -408,6 +426,12 @@ impl SimV2QueryPayloadV1 {
             | Self::GetGenomeLeaderboard(q)
             | Self::GetGenomeScorecard(q) => q.validate(self.query_id()),
             Self::GetEnergyLedger(q) => q.validate(),
+            Self::GetLineageMap(q) => q.validate(),
+            Self::GetLineageJournal(q) => q.validate(),
+            Self::CompareGenomes(q) => q.validate(),
+            Self::EvaluatePromoters(q) => q.validate(),
+            Self::GetLineageRelationship(q) => q.validate(),
+            Self::GetLineageHead(q) => q.validate(),
         }
     }
 
@@ -427,6 +451,12 @@ impl SimV2QueryPayloadV1 {
             | Self::GetGenomeLeaderboard(q)
             | Self::GetGenomeScorecard(q) => q.encode_into(enc),
             Self::GetEnergyLedger(q) => q.encode_into(enc),
+            Self::GetLineageMap(q) => q.encode_into(enc),
+            Self::GetLineageJournal(q) => q.encode_into(enc),
+            Self::CompareGenomes(q) => q.encode_into(enc),
+            Self::EvaluatePromoters(q) => q.encode_into(enc),
+            Self::GetLineageRelationship(q) => q.encode_into(enc),
+            Self::GetLineageHead(q) => q.encode_into(enc),
         }
     }
 
@@ -476,6 +506,24 @@ impl SimV2QueryPayloadV1 {
             ))),
             SimV2QueryId::GetEnergyLedger => Ok(Self::GetEnergyLedger(Box::new(
                 GetEnergyLedgerQueryV1::decode_from(dec)?,
+            ))),
+            SimV2QueryId::GetLineageMap => Ok(Self::GetLineageMap(Box::new(
+                GetLineageMapQueryV1::decode_from(dec)?,
+            ))),
+            SimV2QueryId::GetLineageJournal => Ok(Self::GetLineageJournal(Box::new(
+                GetLineageJournalQueryV1::decode_from(dec)?,
+            ))),
+            SimV2QueryId::CompareGenomes => Ok(Self::CompareGenomes(Box::new(
+                CompareLineageGenomesQueryV1::decode_from(dec)?,
+            ))),
+            SimV2QueryId::EvaluatePromoters => Ok(Self::EvaluatePromoters(Box::new(
+                EvaluateLineagePromotersQueryV1::decode_from(dec)?,
+            ))),
+            SimV2QueryId::GetLineageRelationship => Ok(Self::GetLineageRelationship(Box::new(
+                GetLineageRelationshipQueryV1::decode_from(dec)?,
+            ))),
+            SimV2QueryId::GetLineageHead => Ok(Self::GetLineageHead(Box::new(
+                GetLineageHeadQueryV1::decode_from(dec)?,
             ))),
         }
     }

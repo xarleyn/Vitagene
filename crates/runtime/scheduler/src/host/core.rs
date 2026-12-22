@@ -14,6 +14,8 @@ impl HostCore {
         limits: HostLimits,
     ) -> Self {
         let mutation_event_cursor = sim.lineage().next_event_id().raw().saturating_sub(1);
+        let lineage_observations =
+            host_v2_queries::LineageObservations::start_new(sim.tick().get(), &sim);
         Self {
             chronicle: crate::chronicle::Chronicle::new(&sim),
             gas_monitor: crate::GasMonitor::new(&sim),
@@ -40,6 +42,8 @@ impl HostCore {
             v2_query_cache: BTreeMap::new(),
             v2_query_cache_order: VecDeque::new(),
             observed_lineage_events: Vec::new(),
+            lineage_observations,
+            lineage_index_cache: RefCell::new(None),
             mutation_event_cursor,
             sidecar_command_seq: 1,
             trusted_ui_token,
@@ -157,6 +161,9 @@ impl HostCore {
         self.v2_query_cache.clear();
         self.v2_query_cache_order.clear();
         self.observed_lineage_events.clear();
+        let tick = self.tick_u64();
+        self.lineage_observations.start_restored(tick, &self.sim);
+        self.lineage_index_cache.borrow_mut().take();
         self.mutation_event_cursor = self.sim.lineage().next_event_id().raw().saturating_sub(1);
         self.sim.set_capture_plan(TickCapturePlan::default());
     }
@@ -484,7 +491,41 @@ impl HostCore {
             .saturating_sub(host_v2_queries::MAX_OBSERVED_LINEAGE_EVENTS);
         if excess > 0 {
             self.observed_lineage_events.drain(..excess);
+            self.lineage_observations
+                .record_observed_events_evicted(excess as u64);
         }
+        for transfer in &capture.gene_transfers {
+            self.lineage_observations.record_gene_transfer(transfer);
+        }
+        let division_markers: Vec<(u64, u64, u64, Option<GenomeRefV1>)> = capture
+            .divisions
+            .iter()
+            .map(|division| {
+                (
+                    division.parent_cell_id,
+                    division.child_cell_id,
+                    division.tick,
+                    self.genome_ref(division.child_genome_id),
+                )
+            })
+            .collect();
+        let live_measurements: Vec<(u64, i32, Option<i32>)> = self
+            .sim
+            .cells()
+            .iter()
+            .filter(|cell| cell.is_alive())
+            .map(|cell| {
+                let energy = (i64::from(cell.energy_raw.max(0)) * 256)
+                    .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                    as i32;
+                (cell.id.raw(), energy, Some(cell.b_raw))
+            })
+            .collect();
+        self.lineage_observations.record_tick(
+            self.tick_u64(),
+            &division_markers,
+            &live_measurements,
+        );
         let new_records = self
             .sim
             .lineage()

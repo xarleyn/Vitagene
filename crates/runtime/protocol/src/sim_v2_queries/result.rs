@@ -21,6 +21,12 @@ pub enum SimV2QueryResultV1 {
     GenomeLeaderboard(Box<LeaderboardPageV1>),
     GenomeScorecard(Box<LeaderboardPageV1>),
     EnergyLedger(Box<EnergyLedgerViewV1>),
+    LineageMap(Box<LineageMapViewV1>),
+    LineageJournal(Box<LineageJournalViewV1>),
+    GenomeComparison(Box<LineageGenomeComparisonViewV1>),
+    PromoterEvaluation(Box<LineagePromoterEvaluationViewV1>),
+    LineageRelationship(Box<LineageRelationshipViewV1>),
+    LineageHead(Box<LineageHeadViewV1>),
 }
 
 impl SimV2QueryResultV1 {
@@ -41,6 +47,12 @@ impl SimV2QueryResultV1 {
             Self::GenomeLeaderboard(_) => SimV2QueryResultType::GenomeLeaderboard,
             Self::GenomeScorecard(_) => SimV2QueryResultType::GenomeScorecard,
             Self::EnergyLedger(_) => SimV2QueryResultType::EnergyLedger,
+            Self::LineageMap(_) => SimV2QueryResultType::LineageMap,
+            Self::LineageJournal(_) => SimV2QueryResultType::LineageJournal,
+            Self::GenomeComparison(_) => SimV2QueryResultType::GenomeComparison,
+            Self::PromoterEvaluation(_) => SimV2QueryResultType::PromoterEvaluation,
+            Self::LineageRelationship(_) => SimV2QueryResultType::LineageRelationship,
+            Self::LineageHead(_) => SimV2QueryResultType::LineageHead,
         }
     }
 
@@ -71,6 +83,12 @@ impl SimV2QueryResultV1 {
                 v.validate()
             }
             Self::EnergyLedger(v) => v.validate(),
+            Self::LineageMap(v) => v.validate(),
+            Self::LineageJournal(v) => v.validate(),
+            Self::GenomeComparison(v) => v.validate(),
+            Self::PromoterEvaluation(v) => v.validate(),
+            Self::LineageRelationship(v) => v.validate(),
+            Self::LineageHead(v) => v.validate(),
         }
     }
 
@@ -92,6 +110,12 @@ impl SimV2QueryResultV1 {
                 v.encode_into(enc)
             }
             Self::EnergyLedger(v) => v.encode_into(enc),
+            Self::LineageMap(v) => v.encode_into(enc),
+            Self::LineageJournal(v) => v.encode_into(enc),
+            Self::GenomeComparison(v) => v.encode_into(enc),
+            Self::PromoterEvaluation(v) => v.encode_into(enc),
+            Self::LineageRelationship(v) => v.encode_into(enc),
+            Self::LineageHead(v) => v.encode_into(enc),
         }
     }
 
@@ -141,6 +165,24 @@ impl SimV2QueryResultV1 {
             ))),
             SimV2QueryResultType::EnergyLedger => Ok(Self::EnergyLedger(Box::new(
                 EnergyLedgerViewV1::decode_from(dec)?,
+            ))),
+            SimV2QueryResultType::LineageMap => Ok(Self::LineageMap(Box::new(
+                LineageMapViewV1::decode_from(dec)?,
+            ))),
+            SimV2QueryResultType::LineageJournal => Ok(Self::LineageJournal(Box::new(
+                LineageJournalViewV1::decode_from(dec)?,
+            ))),
+            SimV2QueryResultType::GenomeComparison => Ok(Self::GenomeComparison(Box::new(
+                LineageGenomeComparisonViewV1::decode_from(dec)?,
+            ))),
+            SimV2QueryResultType::PromoterEvaluation => Ok(Self::PromoterEvaluation(Box::new(
+                LineagePromoterEvaluationViewV1::decode_from(dec)?,
+            ))),
+            SimV2QueryResultType::LineageRelationship => Ok(Self::LineageRelationship(Box::new(
+                LineageRelationshipViewV1::decode_from(dec)?,
+            ))),
+            SimV2QueryResultType::LineageHead => Ok(Self::LineageHead(Box::new(
+                LineageHeadViewV1::decode_from(dec)?,
             ))),
         }
     }

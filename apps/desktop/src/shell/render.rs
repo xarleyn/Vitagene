@@ -49,11 +49,15 @@ impl Render for DesktopRuntime {
         if self.pending_fit.is_some() {
             self.poll_requested = true;
         }
+        let viewport = window.viewport_size();
+        let _ = self.lineage_observe_window(viewport.width.as_f32(), viewport.height.as_f32());
+        if self.lineage.map_auto_fit_wanted() {
+            self.poll_requested = true;
+        }
         self.schedule_runtime_frame(window, cx);
 
         let metrics = self.metrics();
         window.set_rem_size(px(metrics.rem_size_px()));
-        let viewport = window.viewport_size();
         // The world may occupy a fraction of the window when panels are open.
         let previous_view = self.shared.borrow().view_size;
         let available = |outer: f32, inner: f32| {

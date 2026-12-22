@@ -6,6 +6,9 @@ rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
+[features]
+lineage-fixtures = []
+
 [dependencies]
 blake3.workspace = true
 serde.workspace = true

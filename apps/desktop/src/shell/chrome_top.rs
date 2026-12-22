@@ -387,6 +387,7 @@ impl DesktopRuntime {
             LodConfig::default(),
         )
         .diagnostic_labels(self.ui.visual.dev_mode)
+        .defer_overview_fit(self.ui.overlay == Overlay::LineageExplorer)
         .size_full();
         let cell_count = fmt_count(hud.total_cells);
         let bond_count = fmt_count(hud.total_bonds);
@@ -855,6 +856,10 @@ impl DesktopRuntime {
         let mut viewport = div()
             .id("world-viewport")
             .debug_selector(|| "world-viewport".into())
+            // Reserve the focus ring. Losing focus to the inspector or an
+            // overlay must not resize the world and trigger a new auto-fit.
+            .border_2()
+            .border_color(gpui::transparent_black())
             .relative()
             .flex_1()
             .min_h(px(0.0))

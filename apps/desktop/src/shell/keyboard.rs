@@ -261,6 +261,11 @@ impl DesktopRuntime {
             cx.stop_propagation();
             return;
         }
+        if key == "tab" && self.ui.overlay == Overlay::LineageExplorer {
+            self.lineage_handle_key(event, cx);
+            cx.stop_propagation();
+            return;
+        }
         if key == "tab" {
             self.a11y_tab_navigation(window, cx, modifiers.shift);
             cx.stop_propagation();
@@ -408,6 +413,9 @@ impl DesktopRuntime {
                     } else {
                         self.leaderboard_drive(cx);
                     }
+                }
+                Overlay::LineageExplorer => {
+                    self.lineage_handle_key(event, cx);
                 }
                 Overlay::None => {}
             }

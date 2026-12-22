@@ -148,8 +148,8 @@ fn leaderboard_registry_ids_versions_and_defaults() {
     assert_eq!(LEADERBOARD_MINOR, 2);
     assert_eq!(MAX_LEADERBOARD_PAGE, 256);
     assert_eq!(MAX_LEADERBOARD_SCAN, 131_072);
-    assert_eq!(SIM_V2_QUERY_ID_IMPLEMENTED_END, 0x400E);
-    assert_eq!(SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END, 0x500E);
+    assert_eq!(SIM_V2_QUERY_ID_IMPLEMENTED_END, 0x4014);
+    assert_eq!(SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END, 0x5014);
 
     assert_eq!(
         SimV2QueryId::from_u16(0x400B).unwrap(),
@@ -195,8 +195,8 @@ fn leaderboard_registry_ids_versions_and_defaults() {
     }
     assert_eq!(SimV2QueryId::GetPhenotype.protocol_minor(), 1);
     assert_eq!(SimV2QueryId::GetPhenotypeTable.protocol_minor(), 1);
-    assert!(SimV2QueryId::from_u16(0x400F).is_err());
-    assert!(SimV2QueryResultType::from_u16(0x500F).is_err());
+    assert!(SimV2QueryId::from_u16(0x4015).is_err());
+    assert!(SimV2QueryResultType::from_u16(0x5015).is_err());
 
     let defaults = LeaderboardQueryV1::new(snapshot(100));
     assert_eq!(defaults.group, RankingGroup::Cells);

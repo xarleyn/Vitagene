@@ -103,6 +103,12 @@ v2_query_u16_registry! {
         GetGenomeLeaderboard = 0x400C,
         GetGenomeScorecard = 0x400D,
         GetEnergyLedger = 0x400E,
+        GetLineageMap = 0x400F,
+        GetLineageJournal = 0x4010,
+        CompareGenomes = 0x4011,
+        EvaluatePromoters = 0x4012,
+        GetLineageRelationship = 0x4013,
+        GetLineageHead = 0x4014,
     }
 }
 
@@ -124,6 +130,12 @@ v2_query_u16_registry! {
         GenomeLeaderboard = 0x500C,
         GenomeScorecard = 0x500D,
         EnergyLedger = 0x500E,
+        LineageMap = 0x500F,
+        LineageJournal = 0x5010,
+        GenomeComparison = 0x5011,
+        PromoterEvaluation = 0x5012,
+        LineageRelationship = 0x5013,
+        LineageHead = 0x5014,
     }
 }
 
@@ -272,6 +284,12 @@ impl SimV2QueryId {
                 LEADERBOARD_MINOR
             }
             Self::GetEnergyLedger => ENERGY_LEDGER_MINOR,
+            Self::GetLineageMap
+            | Self::GetLineageJournal
+            | Self::CompareGenomes
+            | Self::EvaluatePromoters
+            | Self::GetLineageRelationship
+            | Self::GetLineageHead => LINEAGE_EXPLORER_MINOR,
             _ => SIM_V2_QUERY_PROTOCOL_MINOR,
         }
     }
@@ -292,6 +310,12 @@ impl SimV2QueryId {
             Self::GetGenomeLeaderboard => SimV2QueryResultType::GenomeLeaderboard,
             Self::GetGenomeScorecard => SimV2QueryResultType::GenomeScorecard,
             Self::GetEnergyLedger => SimV2QueryResultType::EnergyLedger,
+            Self::GetLineageMap => SimV2QueryResultType::LineageMap,
+            Self::GetLineageJournal => SimV2QueryResultType::LineageJournal,
+            Self::CompareGenomes => SimV2QueryResultType::GenomeComparison,
+            Self::EvaluatePromoters => SimV2QueryResultType::PromoterEvaluation,
+            Self::GetLineageRelationship => SimV2QueryResultType::LineageRelationship,
+            Self::GetLineageHead => SimV2QueryResultType::LineageHead,
         }
     }
 }
@@ -314,6 +338,12 @@ impl SimV2QueryResultType {
             Self::GenomeLeaderboard => SimV2QueryId::GetGenomeLeaderboard,
             Self::GenomeScorecard => SimV2QueryId::GetGenomeScorecard,
             Self::EnergyLedger => SimV2QueryId::GetEnergyLedger,
+            Self::LineageMap => SimV2QueryId::GetLineageMap,
+            Self::LineageJournal => SimV2QueryId::GetLineageJournal,
+            Self::GenomeComparison => SimV2QueryId::CompareGenomes,
+            Self::PromoterEvaluation => SimV2QueryId::EvaluatePromoters,
+            Self::LineageRelationship => SimV2QueryId::GetLineageRelationship,
+            Self::LineageHead => SimV2QueryId::GetLineageHead,
         }
     }
 }

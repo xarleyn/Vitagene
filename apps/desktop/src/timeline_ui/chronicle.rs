@@ -54,12 +54,19 @@ fn label(text: String, color: u32) -> Div {
     div().text_xs().text_color(rgb(color)).child(text)
 }
 
-fn story(lang: Language, f: &MutationFamily, population: u64, observing_bites: bool) -> Div {
+fn story(
+    lang: Language,
+    f: &MutationFamily,
+    population: u64,
+    observing_bites: bool,
+    cx: &mut Context<DesktopRuntime>,
+) -> Div {
     let color = if f.extinct_tick.is_some() {
         AMBER
     } else {
         TEAL
     };
+    let founder_cell_id = f.founder;
     let share = f.living as f32 / population.max(1) as f32;
     let state = if let Some(tick) = f.extinct_tick {
         numbers(lang, "chronicle.extinct", &[tick])
@@ -101,7 +108,23 @@ fn story(lang: Language, f: &MutationFamily, population: u64, observing_bites: b
                     )
                     .font_weight(FontWeight::BOLD),
                 )
-                .child(label(state, color).font_weight(FontWeight::BOLD)),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(label(state, color).font_weight(FontWeight::BOLD))
+                        .child(DesktopRuntime::compact_button(
+                            format!("lineage-open-chronicle-{founder_cell_id}"),
+                            tr(lang, "lineage.open_button"),
+                            false,
+                            CYAN,
+                            cx,
+                            move |this, _window, cx| {
+                                this.lineage_open_from_chronicle(founder_cell_id, cx)
+                            },
+                        )),
+                ),
         )
         .child(
             div().w_full().h(px(3.0)).bg(rgb(LINE)).child(
@@ -156,7 +179,7 @@ fn story(lang: Language, f: &MutationFamily, population: u64, observing_bites: b
 }
 
 impl DesktopRuntime {
-    pub(super) fn timeline_chronicle_section(&self, lang: Language) -> Div {
+    pub(super) fn timeline_chronicle_section(&self, lang: Language, cx: &mut Context<Self>) -> Div {
         let mut panel = div().flex().flex_col().gap_2().child(
             div()
                 .text_sm()
@@ -214,7 +237,7 @@ impl DesktopRuntime {
         panel.children(
             c.stories
                 .iter()
-                .map(|f| story(lang, f, c.population, c.bite_baseline.is_some())),
+                .map(|f| story(lang, f, c.population, c.bite_baseline.is_some(), cx)),
         )
     }
 }

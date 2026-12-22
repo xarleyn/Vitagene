@@ -180,6 +180,14 @@ impl HostCore {
                 let GetPhenotypeTableQueryV1 { snapshot } = query.as_ref();
                 snapshot
             }
+            // Lineage explorer reads are exact-snapshot only: never follow
+            // newer ticks while paging or comparing.
+            SimV2QueryPayloadV1::GetLineageMap(_)
+            | SimV2QueryPayloadV1::GetLineageJournal(_)
+            | SimV2QueryPayloadV1::CompareGenomes(_)
+            | SimV2QueryPayloadV1::EvaluatePromoters(_)
+            | SimV2QueryPayloadV1::GetLineageRelationship(_)
+            | SimV2QueryPayloadV1::GetLineageHead(_) => return false,
             _ => return false,
         };
         snapshot.snapshot_token.is_none()
@@ -220,15 +228,12 @@ impl HostCore {
             return;
         }
 
+        let is_head = matches!(&request.payload, SimV2QueryPayloadV1::GetLineageHead(_));
         let key = (request.session_id, request.request_id);
         if let Some((cached_request, cached_reply)) = self.v2_query_cache.get(&key) {
             // A retry is correlated with the original request. A strict read
             // must never reuse a newer visual reply under the same ID.
-            if cached_request == &request
-                && (follow_visual || cached_reply.revision() == request.revision)
-            {
-                let _ = reply_tx.try_send(cached_reply.replay());
-            } else {
+            if cached_request != &request {
                 let reply = self.v2_query_error_reply(
                     &request,
                     SimStatus::Rejected,
@@ -239,8 +244,27 @@ impl HostCore {
                     ),
                 );
                 let _ = reply_tx.try_send(reply);
+                return;
             }
-            return;
+            if !is_head && (follow_visual || cached_reply.revision() == request.revision) {
+                let _ = reply_tx.try_send(cached_reply.replay());
+                return;
+            }
+            if !is_head {
+                let reply = self.v2_query_error_reply(
+                    &request,
+                    SimStatus::Rejected,
+                    qerr(
+                        SimErrorCode::RequestIdConflict,
+                        false,
+                        "request_id was already used with a different v2 query payload or envelope",
+                    ),
+                );
+                let _ = reply_tx.try_send(reply);
+                return;
+            }
+            // A retried GetLineageHead must resolve the current head again,
+            // never replay a stale snapshot cached under the same ID.
         }
 
         if self.state == SimState::Restoring || self.state == SimState::Stepping {
@@ -296,27 +320,48 @@ impl HostCore {
             let _ = reply_tx.try_send(reply);
             return;
         }
-        let advancing = follow_visual && self.can_follow_visual(&request);
-        if !advancing && let Err(error) = self.check_v2_query_snapshot(request.payload.snapshot()) {
-            let reply = self.v2_query_error_reply(&request, SimStatus::Rejected, error);
-            let _ = reply_tx.try_send(reply);
-            return;
-        }
-        if !advancing && request.revision != self.revision {
-            let reply = self.v2_query_error_reply(
-                &request,
-                SimStatus::Rejected,
-                qerr(
-                    SimErrorCode::RevisionConflict,
-                    true,
-                    format!(
-                        "request revision {} does not match current revision {}",
-                        request.revision, self.revision
+        if is_head {
+            // GetLineageHead deliberately accepts a stale frame tick/revision
+            // and resolves the current committed head for this world/branch/
+            // epoch. Tokens identify a specific snapshot and are rejected.
+            if request.payload.snapshot().snapshot_token.is_some() {
+                let reply = self.v2_query_error_reply(
+                    &request,
+                    SimStatus::Rejected,
+                    qerr(
+                        SimErrorCode::InvalidPayload,
+                        false,
+                        "snapshot_token must be absent for GetLineageHead",
                     ),
-                ),
-            );
-            let _ = reply_tx.try_send(reply);
-            return;
+                );
+                let _ = reply_tx.try_send(reply);
+                return;
+            }
+        } else {
+            let advancing = follow_visual && self.can_follow_visual(&request);
+            if !advancing
+                && let Err(error) = self.check_v2_query_snapshot(request.payload.snapshot())
+            {
+                let reply = self.v2_query_error_reply(&request, SimStatus::Rejected, error);
+                let _ = reply_tx.try_send(reply);
+                return;
+            }
+            if !advancing && request.revision != self.revision {
+                let reply = self.v2_query_error_reply(
+                    &request,
+                    SimStatus::Rejected,
+                    qerr(
+                        SimErrorCode::RevisionConflict,
+                        true,
+                        format!(
+                            "request revision {} does not match current revision {}",
+                            request.revision, self.revision
+                        ),
+                    ),
+                );
+                let _ = reply_tx.try_send(reply);
+                return;
+            }
         }
 
         self.begin_query_budget();
@@ -396,6 +441,24 @@ impl HostCore {
             SimV2QueryPayloadV1::GetEnergyLedger(query) => self
                 .query_energy_ledger(query)
                 .map(|view| SimV2QueryResultV1::EnergyLedger(Box::new(view))),
+            SimV2QueryPayloadV1::GetLineageMap(query) => self
+                .query_lineage_map(query)
+                .map(|view| SimV2QueryResultV1::LineageMap(Box::new(view))),
+            SimV2QueryPayloadV1::GetLineageJournal(query) => self
+                .query_lineage_journal(query)
+                .map(|view| SimV2QueryResultV1::LineageJournal(Box::new(view))),
+            SimV2QueryPayloadV1::CompareGenomes(query) => self
+                .query_compare_genomes(query)
+                .map(|view| SimV2QueryResultV1::GenomeComparison(Box::new(view))),
+            SimV2QueryPayloadV1::EvaluatePromoters(query) => self
+                .query_evaluate_promoters(query)
+                .map(|view| SimV2QueryResultV1::PromoterEvaluation(Box::new(view))),
+            SimV2QueryPayloadV1::GetLineageRelationship(query) => self
+                .query_lineage_relationship(query)
+                .map(|view| SimV2QueryResultV1::LineageRelationship(Box::new(view))),
+            SimV2QueryPayloadV1::GetLineageHead(query) => self
+                .query_lineage_head(query)
+                .map(|view| SimV2QueryResultV1::LineageHead(Box::new(view))),
         }
     }
 }

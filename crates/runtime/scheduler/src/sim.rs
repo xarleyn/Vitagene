@@ -125,8 +125,8 @@ use crate::actions::{
 };
 use crate::audit::{BalanceAudit, MATTER_RESOURCE_COUNT, SimCounters, SimSummary, WorldBounds};
 use crate::capture::{
-    CapturedActivation, CapturedConjugation, CapturedDeath, CapturedDivision, TickCapture,
-    TickCapturePlan, entry_from_step, promoter_reason_for_activation,
+    CapturedActivation, CapturedConjugation, CapturedDeath, CapturedDivision, CapturedGeneTransfer,
+    TickCapture, TickCapturePlan, entry_from_step, promoter_reason_for_activation,
 };
 use crate::config::{CadenceConfig, HEADING_FULL_TURN_RAW, LIGHT_FULL_RAW, SimConfig};
 use crate::env::{WorldEnv, field_cell_coords, sample_local_light_raw};

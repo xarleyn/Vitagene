@@ -53,10 +53,14 @@ use vitagene_protocol::sim_v2::{
     SimV2ReplyBodyV1, SimV2Request, SimV2RequestPayloadV1, SkillRefV1,
 };
 use vitagene_protocol::sim_v2_queries::{
-    AnalyticsViewV1, BranchesViewV1, CellVmViewV1, FieldTileRangeV1, FieldTilesResultV1,
-    GetAnalyticsQueryV1, GetBranchesQueryV1, GetCellVmQueryV1, GetFieldQueryV1, GetLineageQueryV1,
-    GetMilestonesQueryV1, GetOrganismQueryV1, GetPhenotypeQueryV1, GetPhenotypeTableQueryV1,
-    GetTraceV2QueryV1, LeaderboardPageV1, LineageViewV1, MilestonesResultV1, OrganismViewV1,
+    AnalyticsViewV1, BranchesViewV1, CellVmViewV1, CompareLineageGenomesQueryV1,
+    EvaluateLineagePromotersQueryV1, FieldTileRangeV1, FieldTilesResultV1, GetAnalyticsQueryV1,
+    GetBranchesQueryV1, GetCellVmQueryV1, GetFieldQueryV1, GetLineageHeadQueryV1,
+    GetLineageJournalQueryV1, GetLineageMapQueryV1, GetLineageQueryV1,
+    GetLineageRelationshipQueryV1, GetMilestonesQueryV1, GetOrganismQueryV1, GetPhenotypeQueryV1,
+    GetPhenotypeTableQueryV1, GetTraceV2QueryV1, LeaderboardPageV1, LineageGenomeComparisonViewV1,
+    LineageHeadViewV1, LineageJournalViewV1, LineageMapViewV1, LineagePromoterEvaluationViewV1,
+    LineageRelationshipViewV1, LineageViewV1, MilestonesResultV1, OrganismViewV1,
     PhenotypeResultV1, PhenotypeTableV1, PhenotypeTargetV1, SIM_V2_QUERY_PROTOCOL_MAJOR,
     SimV2QueryMessage, SimV2QueryPayloadV1, SimV2QueryReply, SimV2QueryReplyBodyV1,
     SimV2QueryRequest, SimV2QueryResultV1, TracePageV2,
@@ -101,6 +105,8 @@ pub(crate) use config::MAX_DEMO_TICKS_PER_POLL;
 pub(crate) use config::PendingFlags;
 #[allow(unused_imports)]
 pub(crate) use config::SPEED_PRESETS;
+#[allow(unused_imports)]
+pub(crate) use config::V2QueryMode;
 #[allow(unused_imports)]
 pub(crate) use config::format_speed;
 #[allow(unused_imports)]

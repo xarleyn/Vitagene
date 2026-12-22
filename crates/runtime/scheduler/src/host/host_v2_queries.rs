@@ -631,8 +631,10 @@ fn detector_state_to_dto(
 }
 
 mod leaderboard;
+mod lineage_explorer;
 mod protocol;
 mod views;
+pub(crate) use lineage_explorer::{LineageIndexCache, LineageObservations};
 impl HostCore {}
 
 impl SimHost {

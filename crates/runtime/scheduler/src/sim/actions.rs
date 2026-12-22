@@ -2017,6 +2017,15 @@ impl Simulation {
                 digest,
             )?;
             self.accept_gene_transfer(deaths, cell_id, new_genome_id, origins);
+            self.tick_capture.gene_transfers.push(CapturedGeneTransfer {
+                tick: self.tick.get(),
+                recipient_cell: cell_id,
+                donor_cell: pending.donor_cell,
+                recipient_genome: recipient_id,
+                donor_genome: pending.donor_genome,
+                child_genome: new_genome_id,
+                crossover: true,
+            });
             self.careers.record(cell_id, |c| {
                 credit(&mut c.hgt_integrations, 1);
                 credit(&mut c.actions_raw, total_cost_raw)
@@ -2089,6 +2098,15 @@ impl Simulation {
             digest,
         )?;
         self.accept_gene_transfer(deaths, cell_id, new_genome_id, origins);
+        self.tick_capture.gene_transfers.push(CapturedGeneTransfer {
+            tick: self.tick.get(),
+            recipient_cell: cell_id,
+            donor_cell: pending.donor_cell,
+            recipient_genome: recipient_id,
+            donor_genome: pending.donor_genome,
+            child_genome: new_genome_id,
+            crossover: false,
+        });
         self.careers.record(cell_id, |c| {
             credit(&mut c.hgt_integrations, 1);
             credit(&mut c.actions_raw, cost_raw)

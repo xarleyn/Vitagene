@@ -1,6 +1,6 @@
 # Протокол Simulation Gateway v2.1/v2.2: read-only queries и производные DTO
 
-- **Статус:** принятая спецификация аддитивных раундов v2.1, v2.2 и v2.3
+- **Статус:** принятая спецификация аддитивных раундов v2.1, v2.2, v2.3 и v2.4
   (DTO/кодек реализованы в `vitagene-protocol::sim_v2_queries`; исполнение
   v2.1-запросов хостом реализовано в VIT-81/VIT-83, v2.2-запросов рейтингов —
   в VIT-140, v2.3-запроса `GetEnergyLedger` — в VIT-29, см. §10)
@@ -70,6 +70,7 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | `SIM_V2_QUERY_PROTOCOL_MINOR` | `1` (v2.1 queries) |
 | `LEADERBOARD_MINOR` | `2` (v2.2 ranking queries) |
 | `ENERGY_LEDGER_MINOR` | `3` (v2.3 energy ledger query) |
+| `LINEAGE_EXPLORER_MINOR` | `4` (v2.4 cell lineage explorer queries) |
 | `SIM_V2_QUERY_MESSAGE_SCHEMA_VERSION` | `1` |
 | `SIM_V2_QUERY_DETECTOR_STATE_SCHEMA_VERSION` | `1` |
 
@@ -99,6 +100,12 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | `SimV2QueryId` | `0x400C` | `GetGenomeLeaderboard` | VIT-140 (minor 2) |
 | `SimV2QueryId` | `0x400D` | `GetGenomeScorecard` | VIT-140 (minor 2) |
 | `SimV2QueryId` | `0x400E` | `GetEnergyLedger` | VIT-29 (minor 3) |
+| `SimV2QueryId` | `0x400F` | `GetLineageMap` | VIT-252 (minor 4) |
+| `SimV2QueryId` | `0x4010` | `GetLineageJournal` | VIT-252 (minor 4) |
+| `SimV2QueryId` | `0x4011` | `CompareGenomes` | VIT-252 (minor 4) |
+| `SimV2QueryId` | `0x4012` | `EvaluatePromoters` | VIT-252 (minor 4) |
+| `SimV2QueryId` | `0x4013` | `GetLineageRelationship` | VIT-252 (minor 4) |
+| `SimV2QueryId` | `0x4014` | `GetLineageHead` | VIT-252 (minor 4) |
 | `SimV2QueryResultType` | `0x5001` | `CellVm` | `0x500F..=0x5FFF` |
 | `SimV2QueryResultType` | `0x5002` | `FieldTiles` | |
 | `SimV2QueryResultType` | `0x5003` | `Organism` | |
@@ -113,6 +120,12 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 | `SimV2QueryResultType` | `0x500C` | `GenomeLeaderboard` | VIT-140 (minor 2) |
 | `SimV2QueryResultType` | `0x500D` | `GenomeScorecard` | VIT-140 (minor 2) |
 | `SimV2QueryResultType` | `0x500E` | `EnergyLedger` | VIT-29 (minor 3) |
+| `SimV2QueryResultType` | `0x500F` | `LineageMap` | VIT-252 (minor 4) |
+| `SimV2QueryResultType` | `0x5010` | `LineageJournal` | VIT-252 (minor 4) |
+| `SimV2QueryResultType` | `0x5011` | `GenomeComparison` | VIT-252 (minor 4) |
+| `SimV2QueryResultType` | `0x5012` | `PromoterEvaluation` | VIT-252 (minor 4) |
+| `SimV2QueryResultType` | `0x5013` | `LineageRelationship` | VIT-252 (minor 4) |
+| `SimV2QueryResultType` | `0x5014` | `LineageHead` | VIT-252 (minor 4) |
 
 Диапазоны `0x4001..=0x4FFF` (queries) и `0x5001..=0x5FFF` (results) не
 пересекаются с v1 (`CommandId 0x0001..=0x0FFF`, `QueryId 0x1001..=0x1FFF`,
@@ -127,16 +140,21 @@ Analytics, Organism, Field layers и World Browser (списки пробело�
 `GetTraceV2→TraceV2`, `GetPhenotype→Phenotype`,
 `GetPhenotypeTable→PhenotypeTable`, `GetCellScorecard→CellScorecard`,
 `GetGenomeLeaderboard→GenomeLeaderboard`, `GetGenomeScorecard→GenomeScorecard`,
-`GetEnergyLedger→EnergyLedger`.
+`GetEnergyLedger→EnergyLedger`, `GetLineageMap→LineageMap`,
+`GetLineageJournal→LineageJournal`, `CompareGenomes→GenomeComparison`,
+`EvaluatePromoters→PromoterEvaluation`,
+`GetLineageRelationship→LineageRelationship`, `GetLineageHead→LineageHead`.
 Аддитивные ID `0x4009/0x400A` и `0x5009/0x500A` закреплены за визуальным
 фенотипом (VIT-83), `0x400B..=0x400D`/`0x500B..=0x500D` — за рейтингами
-(VIT-140), `0x400E`/`0x500E` — за energy ledger (VIT-29); прежние
-`SIM_V2_QUERY_ID_V1_END=0x4008`/`SIM_V2_QUERY_RESULT_ID_V1_END=0x5008`
-сохранены, новые границы — `SIM_V2_QUERY_ID_IMPLEMENTED_END=0x400E` и
-`SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END=0x500E`. `SimV2QueryId::protocol_minor()`
+(VIT-140), `0x400E`/`0x500E` — за energy ledger (VIT-29),
+`0x400F..=0x4014`/`0x500F..=0x5014` — за родословной клетки (VIT-252);
+прежние `SIM_V2_QUERY_ID_V1_END=0x4008`/`SIM_V2_QUERY_RESULT_ID_V1_END=0x5008`
+сохранены, новые границы — `SIM_V2_QUERY_ID_IMPLEMENTED_END=0x4014` и
+`SIM_V2_QUERY_RESULT_ID_IMPLEMENTED_END=0x5014`. `SimV2QueryId::protocol_minor()`
 равен `1` для `0x4001..=0x400A`, `2` (`LEADERBOARD_MINOR`) для
-`0x400B..=0x400D` и `3` (`ENERGY_LEDGER_MINOR`) для `0x400E`; конверт запроса
-обязан нести именно этот minor.
+`0x400B..=0x400D`, `3` (`ENERGY_LEDGER_MINOR`) для `0x400E` и `4`
+(`LINEAGE_EXPLORER_MINOR`) для `0x400F..=0x4014`; конверт запроса обязан
+нести именно этот minor.
 
 ### 2.2. Семантические enum-реестры (permanent `u16`, теги в wire)
 
@@ -1045,6 +1063,184 @@ limit }`; никакие длинные поля не читаются/не ал
 
 ```sh
 cargo fmt -p vitagene-protocol
-cargo test -p vitagene-protocol --offline
+cargo test -p vitagene-protocol --features lineage-fixtures --offline
 cargo clippy -p vitagene-protocol --all-targets --offline -- -D warnings
 ```
+
+## 11. Раунд v2.4: родословная клетки (VIT-252, ADR-0067)
+
+Аддитивный только читающий раунд. Кодек и типы — `lineage_explorer.rs`,
+общий типизированный тестовый пример — `lineage_fixture.rs`
+(`shared_lineage_fixture_v1()`, feature `lineage-fixtures` только для тестов;
+в рабочем приложении feature выключена). Прежние запросы, версии, golden-
+байты и сохранения не изменены. Все запросы привязаны к `SnapshotRefV1 и
+отклоняют чужой снимок/ветку/эпоху; курсоры дополнительно привязаны к
+`world_epoch`/`branch_id`/`tick`/`revision` (snapshot), параметрам запроса
+и фокусу/раскрытию. Ответы всегда детерминированно упорядочены
+(`nodes` по `cell_id`, `relations` по `relation_id`, `events` по
+`(tick, event_id)`, `branches` по `branch_id`, `genes` по индексу,
+`instructions` по `(gene_index, pc)`, `constants` по индексу). Ни один
+запрос не меняет мир, RNG, журнал команд, паузу, `revision` или
+`state_hash`.
+
+| query ID | payload | result ID | результат |
+| --- | --- | --- | --- |
+| `0x400F` | `GetLineageMapQueryV1` | `0x500F` | `LineageMapViewV1` |
+| `0x4010` | `GetLineageJournalQueryV1` | `0x5010` | `LineageJournalViewV1` |
+| `0x4011` | `CompareLineageGenomesQueryV1` | `0x5011` | `LineageGenomeComparisonViewV1` |
+| `0x4012` | `EvaluateLineagePromotersQueryV1` | `0x5012` | `LineagePromoterEvaluationViewV1` |
+| `0x4013` | `GetLineageRelationshipQueryV1` | `0x5013` | `LineageRelationshipViewV1` |
+| `0x4014` | `GetLineageHeadQueryV1` | `0x5014` | `LineageHeadViewV1` |
+
+**`GetLineageHead` (аддитивно, VIT-252/VIT-257).** Запрос
+`GetLineageHeadQueryV1 { snapshot: SnapshotRefV1 }` разрешает актуальный
+зафиксированный снимок для поколения экрана живого мира. Поля `world_id`,
+`branch_id` и `world_epoch` проверяются строго (как у остальных запросов:
+`NotFound`/`StaleEpoch`), а `tick`/`revision` могут отставать от текущего
+состояния; `snapshot_token` обязан отсутствовать (`InvalidPayload`).
+Результат `LineageHeadViewV1 { snapshot: SnapshotRefV1 }` содержит текущий
+`current_snapshot()` хоста (тот же, что в конверте ответа). Запрос
+read-only: не двигает мир, RNG, `revision`, паузу, журнал команд и
+`state_hash`. Остальные lineage-запросы и их курсоры по-прежнему требуют
+точного совпадения снимка/ветки/эпохи; ослабление действует только на
+`GetLineageHead`.
+
+**Запросы.** `GetLineageMap`: `snapshot`, `cell_id: u64`,
+`expand_cell_id: option<u64>` (может совпадать с фокусом для подгрузки его
+детей/связей), `max_depth: 1..=16`,
+`page: PageRequestV1` (`limit` ≤ `SIM_V2_LINEAGE_MAX_NODES = 512`, курсор).
+`GetLineageJournal`: `snapshot`, `focus_cell_id: u64`, `page` (≤ 1024
+событий). `CompareGenomes`: `snapshot`, `left: GenomeRefV1`,
+`right: GenomeRefV1`, `context: option<LineageCompareContextV1 { cell_id,
+parent_cell_id }>`, `page` (≤ 2048 строк инструкций за страницу).
+`EvaluatePromoters`: `snapshot`, 1..=2 `LineagePromoterTargetV1 { cell_id:
+option<u64>, genome: GenomeRefV1, gene_index: u16 }`, общий
+`energy_q16_16: i32` (переопределение канала ENERGY=1 игроком).
+`GetLineageRelationship`: `snapshot`, `left_cell_id: u64`,
+`right_cell_id: u64`.
+
+**Результаты.** Общие перечисления (permanent `u16`): `LineageLifeStatusV1`,
+`LineageOriginKindV1`, `LineageRelationKindV1`, `LineageEventKindV1`,
+`LineageUnavailableReasonV1`, `LineageCountKindV1`, `LineageBranchFateV1`,
+`LineageDeathCauseV1` (коды 1..=7 карьеры + 8 Unknown),
+`LineageProgramChangeKindV1`, `LineageGeneDiffKindV1`,
+`LineageWordDiffKindV1`, `LineageConstantDiffKindV1`,
+`LineageAlignmentBasisV1`, `LineagePromoterLogicV1`,
+`LineageConditionSourceKindV1`, `LineageCompareOpV1`,
+`LineagePromoterOutcomeV1`, `LineageTruthV1`, `LineageInputOriginV1`,
+`LineageRelationshipKindV1`, `LineageGenomeSideV1`. Количества —
+`LineageCountV1 { kind, value }` (`Unknown` только с `value = 0`).
+
+- `LineageMapViewV1`: `snapshot`, `focus_cell_id`, `expanded_cell_id`,
+  `nodes: Vec<LineageMapNodeV1>`, `relations: Vec<LineageRelationV1>`,
+  `focus_events: Vec<LineageJournalEventV1>`, `energy:
+  LineageEnergySeriesV1`, `passport: LineagePassportV1`, `family:
+  LineageFamilySummaryV1`, `branches: Vec<LineageBranchV1>`,
+  `completeness: LineageCompletenessV1`, `next_cursor`. Якоря `focus_cell_id`
+  и `expanded_cell_id` возвращаются в `nodes` только на первой странице
+  (`cursor == None`); последующие страницы несут только новые узлы (без
+  повторов), а клиент объединяет страницы по `cell_id`. Связи выдаются
+  один раз — при первом появлении хотя бы одного конца на странице, при
+  условии что второй конец уже известен из этой или предыдущих страниц.
+  Узел:
+  `cell_id`, `status`, `details_available`, `genome: option<GenomeRefV1>`,
+  `birth_genome`, `birth_tick: option<u64>`, `death_tick`,
+  `birth_depth`, `parent_cell_id`, `origin`, `origin_confirmed`,
+  `lineage_id`, `branch_id`, `branch_lane`, `children`/`living_children`
+  (`LineageCountV1`), `latest_change: option<LineageProgramChangeV1>`,
+  `gaps: Vec<LineageUnavailableReasonV1>` (≤ 64). Связь:
+  `relation_id`, `kind` (`Birth`/`CrossoverSource`/`HorizontalTransfer`),
+  `from_cell_id: option<u64>`, `from_genome: option<GenomeRefV1>`,
+  `from_lineage_id: option<u64>`, `to_cell_id`, `genome`, `tick`,
+  `confirmed`, `gaps`. Паспорт содержит биографию, точные/нижние/неизвестные
+  счётчики детей и потомков, судьбу ветви, `energy_q16_16`/`biomass_q16_16`
+  с `measured_at_tick`, `birth_genome`, `parent_cell_id`,
+  `parent_genome_at_division` (программа родителя именно в момент деления),
+  `origin_event_id`, `CareerCounters` и `gaps`. История энергии:
+  `samples: Vec<{ tick, energy_q16_16, biomass_q16_16: option<i32>,
+  segment: u32 }>` (строго по `tick`, `segment` не убывает, ≤ 256),
+  `divisions: Vec<{ tick, child_cell_id: option<u64>, child_genome:
+  option<GenomeRefV1> }>` (строго по `(tick, child_cell_id)`, ≤ 256),
+  `sampling_interval_ticks`, `capacity`, `evicted_samples`,
+  `observed_from_tick`, `observed_until_tick`, `gaps`. Временная история
+  не соединяет сегменты после загрузки/разрыва и не восстанавливается из
+  расходов. Хост ограничивает наблюдение: период 60 тиков, 256 отсчётов
+  на клетку, 65 536 отсчётов и 65 536 меток делений на сессию, 16 384
+  отслеживаемых клеток; вытеснение отмечается в `gaps`/`evicted_samples`.
+- `LineageJournalViewV1`: `snapshot`, `focus_cell_id`, `events`, `branches`,
+  `family`, `completeness`, `next_cursor`. Событие:
+  `event_id`, `tick`, `sequence`, `kind`, `cell_id`,
+  `related_cell_id: option<u64>`, `donor_genome: option<GenomeRefV1>`,
+  `genome_before`/`genome_after`, `change: option<LineageProgramChangeV1>`,
+  `branch_id`, `lane`, `gaps`. `LineageProgramChangeV1` несёт
+  структурированные счётчики изменений, первый затронутый ген/имя,
+  пороги ENERGY до/после (`..._q16_16`), признак предположения о
+  соответствии и `unavailable`.
+- `LineageGenomeComparisonViewV1`: `snapshot`, `left`, `right`,
+  `available`, `unavailable_side` (`Left`/`Right`), `unavailable_reason`,
+  `left_description`/`right_description` (`LineageGenomeDescriptorV1`:
+  версия формата, число генов/инструкций/констант/некодирующих байт,
+  `founder_sized`, `mutator: option<LineageMutatorLocusV1 { fidelity_q16,
+  weights: 9 × u16, crossover_weight }>`), `alignment`, `provenance:
+  LineageCompareProvenanceV1 { event_id, event_kind, event_tick, confirmed }`,
+  `summary: LineageGenomeChangeSummaryV1` (структурные счётчики diff, не
+  фитнес), `genes: Vec<LineageGeneComparisonV1>` (все позиции, включая
+  `Identical`; `promoter_left/right: option<LineagePromoterV1>` заполнены
+  `Some(...)` для каждого гена, существующего на этой стороне, даже если
+  ген идентичен или промоторы равны; `None` означает только отсутствие
+  гена на стороне (`Added`/`Removed`); `promoter_changed` — отдельный
+  признак изменения; также возвращаются `priority`, `expression_cost`,
+  число инструкций и diff), `instructions: Vec<LineageInstructionDiffV1>`
+  (`gene_index`, имена, `pc`, `kind`, слова, `left_text`/`right_text`,
+  `left_line`/`right_line`, контекст `left_context`/`right_context` до 4
+  строк), `constants: Vec<LineageConstantDiffV1>`,
+  `noncoding: LineageNoncodingDiffV1 { changed, left_len, right_len,
+  differing_bytes, bytes_added, bytes_removed }`, `total_instruction_diffs`,
+  `next_cursor`, `gaps`. Строки инструкций пагинируются курсором; если
+  байты версии недоступны/не декодируются — `available = false` и причина,
+  совпадение не выдумывается; `available = false` с
+  `unavailable_side`/`unavailable_reason` означает недоступную или
+  недекодируемую программу, а не «нет различий».
+- `LineageCompletenessV1`: `complete` истинно только при пустом `notices`.
+  `reliable_from_tick` — честная граница, с которой данные возвращённого
+  раздела надёжны: максимум по клеткам компоненты, у которых наблюдение
+  началось позже рождения или потерян архив/события; позднее рождение
+  клетки само по себе границу не сдвигает; `None`, если границу нельзя
+  назвать честно (например, вытеснен архив, тик вытеснения не сохранён).
+  `WorkLimitReached` (код 9) — явное уведомление об обрезке текущей
+  страницы/обхода по лимиту работы; само по себе оно не сдвигает
+  `reliable_from_tick` и не означает недостоверность истории до какого-то
+  тика. Ограничение глубины относится к карте и не добавляется в
+  `passport.gaps`. Если раскрытие ветви охватило всю известную семью,
+  уведомление об ограничении глубины снимается. Ограничения объёма
+  вычислений и сообщения о потере архива остаются независимыми.
+- `LineagePromoterEvaluationViewV1`: `snapshot`, `energy_q16_16`,
+  `targets: Vec<LineagePromoterTargetResultV1>` (1..=2): `genome`,
+  `cell_id`, `gene_index`, `gene_name`, `promoter: option<
+  LineagePromoterV1 { logic, conditions: Vec<{ source_kind, source_index,
+  op, threshold_q16_16 }> }>`, `logic`, `outcome`
+  (`Satisfied`/`Unsatisfied`/`Unavailable`), `unavailable_reason`,
+  `conditions: Vec<LineagePromoterConditionEvaluationV1 { condition, outcome:
+  LineageTruthV1, value_q16_16, origin, unavailable_reason }>`,
+  `inputs: Vec<LineagePromoterInputV1 { source_kind, source_index,
+  value_q16_16, origin, unavailable_reason }>`. Семантика — штатная
+  `Promoter::is_satisfied`: ENERGY=1 задаётся игроком, остальные каналы и
+  `GeneActive` берутся из снимка клетки; отсутствие входа/гена/генома даёт
+  `Unavailable` с причиной. Результат означает только истинность условия
+  промотора и не утверждает исполнение команды или деление.
+- `LineageRelationshipViewV1`: `snapshot`, `left_cell_id`, `right_cell_id`,
+  `kind` (`SameCell`/`DirectAncestor`/`Siblings`/`Related`/`Unrelated`/
+  `Unknown`), `common_ancestors: Vec<LineageCommonAncestorV1 { cell_id,
+  generation_gap_left, generation_gap_right, confirmed }>` (≤ 16, строго
+  по `cell_id`; при неоднозначности сохраняются все допустимые кандидаты),
+  `complete`, `completeness`. `Unrelated` допустим только при полном
+  поиске и пустом списке; неполный архив даёт `Unknown`.
+
+Лимиты: `SIM_V2_LINEAGE_MAX_NODES=512`, `RELATIONS=1024`, `EVENTS=1024`,
+`ENERGY_SAMPLES=256`, `DIVISIONS=256`, `BRANCHES=256`,
+`COMPARE_ROWS=2048`, `PROMOTER_CONDITIONS=32`, `PROMOTER_TARGETS=2`,
+`GAPS=64`, `CONTEXT_LINES=4`, `COMMON_ANCESTORS=16`,
+`TEXT_BYTES=512`, `NAME_BYTES=64`. Нарушение любого лимита или
+канонического порядка — `ProtocolError::LengthLimitExceeded`/
+`InvalidPayload`/`InvalidEnumValue`; неизвестный minor — типизированный
+`ProtocolError`.

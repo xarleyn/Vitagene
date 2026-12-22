@@ -31,7 +31,7 @@
 //! The crate remains headless, deterministic and free of `unsafe`; wall-clock
 //! pacing uses `Instant`/`Duration` only, never floats.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
@@ -895,6 +895,8 @@ struct HostCore {
     v2_query_cache: BTreeMap<(u128, u128), (SimV2QueryRequest, CachedQueryReply)>,
     v2_query_cache_order: VecDeque<(u128, u128)>,
     observed_lineage_events: Vec<host_v2_queries::ObservedLineageEvent>,
+    lineage_observations: host_v2_queries::LineageObservations,
+    lineage_index_cache: RefCell<Option<host_v2_queries::LineageIndexCache>>,
     mutation_event_cursor: u64,
     sidecar_command_seq: u64,
     trusted_ui_token: u64,

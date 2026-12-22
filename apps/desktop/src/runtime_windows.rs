@@ -346,6 +346,8 @@ impl DesktopRuntime {
             || self.phenotype_ui.has_pending_work()
             || self.v2_has_pending_work()
             || self.leaderboard_has_pending_work()
+            || self.lineage.has_pending_work()
+            || self.lineage.request_flags_any()
             || self.gap_banner.is_some()
             || self.navigation.notice.is_some()
             || self.lab_editor.diagnostics.is_pending()

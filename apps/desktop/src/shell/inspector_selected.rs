@@ -193,6 +193,19 @@ impl DesktopRuntime {
             )
             .child(
                 Self::compact_button_with_hint(
+                    "lineage-open-inspector",
+                    tr(lang, "lineage.open_button"),
+                    tr(lang, "lineage.open_hint"),
+                    false,
+                    CYAN,
+                    cx,
+                    |this, _window, cx| this.lineage_open_from_inspector(cx),
+                )
+                .min_h(hit)
+                .text_color(rgb(CYAN)),
+            )
+            .child(
+                Self::compact_button_with_hint(
                     "clear-selection",
                     tr(lang, "inspector.clear_short"),
                     tr(lang, "inspector.clear_button"),

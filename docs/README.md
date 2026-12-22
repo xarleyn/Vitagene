@@ -79,6 +79,7 @@
 | [kin-signaling-memory-and-cheater-defense.md](research/kin-signaling-memory-and-cheater-defense.md) | Отложенное: семейные сигналы/рецепторы, kin-память/шаблоны, феромонные поля, защита от green-beard/мимикрии, рекомендации adopt/reject/defer |
 | [kin-recognition-scenarios.md](research/kin-recognition-scenarios.md) | Калибровка S9–S12: семейное хищничество, рой, green-beard mimic, порог родства; реальные прогоны и найденные блокеры |
 | [selection-experiments.md](research/selection-experiments.md) | Нейтральные профили метрик карьеры/лидербордов, Парето-фронт без композитного балла, pre-registered эксперименты отбора и граница research-отбора с v2-интервенциями (VIT-144) |
+| [lineage-explorer-evaluation.md](research/lineage-explorer-evaluation.md) | Критерии и методика проверки родословной клетки: миры, замеры такта/запросов/памяти/сравнения, детерминизм, сохранения и ручная приёмка (VIT-252/264) |
 
 ## Architecture Decision Records
 
@@ -127,6 +128,7 @@
 | [0061](adr/0061-lan-regions.md) | Обнаружение по UDP и назначение регионов через QUIC | Accepted |
 | [0062](adr/0062-resident-regions.md) | Закрепление полос за ПК, хранение состояния и передача изменений | Accepted |
 | [0063](adr/0063-expanding-world.md) | Расширение живого мира кольцами, ведущий в центре и сохранение обжитой территории | Accepted |
+| [0067](adr/0067-cell-lineage-explorer.md) | Родословная клетки: карта рода, журнал, сравнение геномов и проверка промоторов (VIT-252) | Accepted |
 
 ## Соглашения
 

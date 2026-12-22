@@ -452,6 +452,19 @@ pub enum V2BridgeResult {
     Phenotype(Box<PhenotypeResultV1>),
     /// `GetPhenotypeTable` (0x400A) compact per-cell visual phenotype table.
     PhenotypeTable(Box<PhenotypeTableV1>),
+    /// `GetLineageHead` (0x4014) current committed snapshot head for a
+    /// lineage screen generation (v2.4).
+    LineageHead(Box<LineageHeadViewV1>),
+    /// `GetLineageMap` (0x400F) bounded family map + passport/energy (v2.4).
+    LineageMap(Box<LineageMapViewV1>),
+    /// `GetLineageJournal` (0x4010) paged family journal events (v2.4).
+    LineageJournal(Box<LineageJournalViewV1>),
+    /// `CompareGenomes` (0x4011) full genome comparison page (v2.4).
+    GenomeComparison(Box<LineageGenomeComparisonViewV1>),
+    /// `EvaluatePromoters` (0x4012) promoter truth evaluation (v2.4).
+    PromoterEvaluation(Box<LineagePromoterEvaluationViewV1>),
+    /// `GetLineageRelationship` (0x4013) confirmed common ancestors (v2.4).
+    LineageRelationship(Box<LineageRelationshipViewV1>),
     /// Read-only leaderboard page (`GetGenomeLeaderboard` 0x400C and the
     /// single-row `GetCellScorecard`/`GetGenomeScorecard` views, VIT-140).
     Leaderboard(Box<LeaderboardPageV1>),

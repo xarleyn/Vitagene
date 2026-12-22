@@ -486,6 +486,24 @@ impl SchedulerBackend {
                     | SimV2QueryResultV1::GenomeScorecard(page) => {
                         Ok(V2BridgeResult::Leaderboard(Box::new((**page).clone())))
                     }
+                    SimV2QueryResultV1::LineageHead(view) => {
+                        Ok(V2BridgeResult::LineageHead(Box::new((**view).clone())))
+                    }
+                    SimV2QueryResultV1::LineageMap(view) => {
+                        Ok(V2BridgeResult::LineageMap(Box::new((**view).clone())))
+                    }
+                    SimV2QueryResultV1::LineageJournal(view) => {
+                        Ok(V2BridgeResult::LineageJournal(Box::new((**view).clone())))
+                    }
+                    SimV2QueryResultV1::GenomeComparison(view) => {
+                        Ok(V2BridgeResult::GenomeComparison(Box::new((**view).clone())))
+                    }
+                    SimV2QueryResultV1::PromoterEvaluation(view) => Ok(
+                        V2BridgeResult::PromoterEvaluation(Box::new((**view).clone())),
+                    ),
+                    SimV2QueryResultV1::LineageRelationship(view) => Ok(
+                        V2BridgeResult::LineageRelationship(Box::new((**view).clone())),
+                    ),
                     other => Err(V2BridgeError::Sim(sim_error(
                         SimErrorCode::Internal,
                         false,

@@ -508,6 +508,7 @@ impl DesktopRuntime {
         self.lab_editor_on_frame(now, cx);
         self.poll_bridge(now);
         self.leaderboard_drive(cx);
+        self.lineage_drive(cx);
         let status = self.bridge.status();
         self.drive_autosave(&status, now);
         let running = status.state == SimState::Running;
@@ -559,6 +560,8 @@ impl DesktopRuntime {
             || self.phenotype_ui.has_pending_work()
             || self.v2_has_pending_work()
             || self.leaderboard_has_pending_work()
+            || self.lineage.has_pending_work()
+            || self.lineage.request_flags_any()
             || self.has_pending_world_launch()
         {
             self.poll_requested = true;

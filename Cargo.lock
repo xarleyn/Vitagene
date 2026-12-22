@@ -6080,6 +6080,7 @@ dependencies = [
  "vitagene-evolution",
  "vitagene-genevm",
  "vitagene-genome",
+ "vitagene-genome-lab",
  "vitagene-lineage",
  "vitagene-metabolism",
  "vitagene-morphogenesis",

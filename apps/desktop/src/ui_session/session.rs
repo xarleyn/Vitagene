@@ -151,6 +151,7 @@ pub enum Overlay {
     Nexus,
     Help,
     Leaderboard,
+    LineageExplorer,
 }
 
 /// Logical keyboard focus region (visible focus ring in the UI).

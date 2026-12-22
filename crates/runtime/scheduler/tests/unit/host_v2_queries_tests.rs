@@ -270,6 +270,12 @@ fn set_snapshot(payload: &mut SimV2QueryPayloadV1, snapshot: SnapshotRefV1) {
         SimV2QueryPayloadV1::GetGenomeLeaderboard(query) => query.snapshot = snapshot,
         SimV2QueryPayloadV1::GetGenomeScorecard(query) => query.snapshot = snapshot,
         SimV2QueryPayloadV1::GetEnergyLedger(query) => query.snapshot = snapshot,
+        SimV2QueryPayloadV1::GetLineageMap(query) => query.snapshot = snapshot,
+        SimV2QueryPayloadV1::GetLineageJournal(query) => query.snapshot = snapshot,
+        SimV2QueryPayloadV1::CompareGenomes(query) => query.snapshot = snapshot,
+        SimV2QueryPayloadV1::EvaluatePromoters(query) => query.snapshot = snapshot,
+        SimV2QueryPayloadV1::GetLineageRelationship(query) => query.snapshot = snapshot,
+        SimV2QueryPayloadV1::GetLineageHead(query) => query.snapshot = snapshot,
     }
 }
 
@@ -3418,4 +3424,3034 @@ fn v2_leaderboard_errors_stale_snapshot_cursors_and_query_budget() {
         })
     );
     let _ = ref_a;
+}
+
+// ---------------------------------------------------------------------------
+// VIT-254..257 lineage explorer queries (protocol v2.4)
+// ---------------------------------------------------------------------------
+
+use vitagene_cell::DeathCause;
+use vitagene_lineage::MutationKind as LineageMutationKind;
+
+const LINEAGE_IDLE_ASM: &str = "GENE Idle\n    HALT\nEND\n";
+const LINEAGE_DIVIDE_ASM: &str = "GENE Grow\n    LOAD R0, #1\n    REPLICATE\n    DIVIDE\nEND\n";
+
+fn lineage_ready_config(initial_cells: u32) -> SimConfig {
+    let mut config = SimConfig {
+        initial_cells,
+        max_cells: 32,
+        seed: 7,
+        world: WorldConfig::new(32, 32, Fx::from_int(4)).with_chunk_size(16),
+        ..SimConfig::default()
+    };
+    config.cell.initial_energy_raw = 2_400 * 256;
+    config.cell.initial_biomass_raw = 16 * 65_536;
+    config.cell.initial_membrane_raw = 8 * 65_536;
+    config.vm.gene_activation_base_cost = 0;
+    config.vm.fault_cost = 0;
+    config.vm.costs = [0; 64];
+    config
+}
+
+fn lineage_intern(sim: &mut Simulation, asm: &str) -> GenomeId {
+    let genome = assemble(asm).expect("asm assembles");
+    sim.genomes.intern_genome(&genome).expect("intern genome")
+}
+
+fn lineage_ref(sim: &Simulation, id: GenomeId) -> GenomeRefV1 {
+    crate::intervention::genome_ref_for_id(sim, id).expect("genome ref")
+}
+
+fn lineage_force_divide(sim: &mut Simulation, parent: CellId) -> CellId {
+    let before: BTreeSet<u64> = sim.cells().iter().map(|cell| cell.id.raw()).collect();
+    {
+        let cell = sim.cells.get_mut(parent).expect("parent exists");
+        cell.energy_raw = 2_400 * 256;
+        cell.b_raw = 16 * 65_536;
+        cell.m_raw = 8 * 65_536;
+        cell.lifecycle = vitagene_cell::LifecycleState::ReadyToDivide {
+            started_tick: sim.tick,
+            ready_tick: sim.tick,
+            expires_tick: Tick(100_000),
+            genome_len_instructions: 2,
+            duration_ticks: 1,
+            reserved_b_raw: 8 * 65_536,
+            reserved_m_raw: 4 * 65_536,
+        };
+    }
+    sim.divide_requests.insert(parent);
+    for _ in 0..8 {
+        sim.step().expect("step");
+        if let Some(child) = sim
+            .cells()
+            .iter()
+            .find(|cell| !before.contains(&cell.id.raw()))
+        {
+            return child.id;
+        }
+    }
+    panic!("forced division did not produce a child");
+}
+
+fn lineage_override_birth_genome(
+    sim: &mut Simulation,
+    child: CellId,
+    parent: CellId,
+    parent_genome_id: GenomeId,
+    asm: &str,
+    kind: LineageMutationKind,
+) -> GenomeId {
+    let new_id = lineage_intern(sim, asm);
+    let birth_tick = sim.career(child).expect("child career").birth_tick;
+    let lineage_id = sim.career(child).expect("child career").lineage_id;
+    if !sim.lineage.contains(parent_genome_id) {
+        let digest = sim.genomes.get_digest(parent_genome_id);
+        sim.lineage
+            .add_root(
+                parent_genome_id,
+                Tick::ZERO,
+                parent,
+                vitagene_lineage::LineageId(lineage_id),
+                digest,
+            )
+            .expect("root");
+    }
+    let digest = sim.genomes.get_digest(new_id);
+    sim.lineage
+        .add_mutation(
+            new_id,
+            &[parent_genome_id],
+            kind,
+            Tick(birth_tick),
+            child,
+            vitagene_lineage::LineageId(lineage_id),
+            digest,
+        )
+        .expect("mutation record");
+    sim.cells.get_mut(child).expect("child").genome = new_id;
+    sim.observe_genome(child, new_id);
+    new_id
+}
+
+fn lineage_cell_ids(harness: &mut Harness) -> Vec<u64> {
+    let request = SimRequestV1::query(
+        harness.next_id(),
+        harness.session,
+        harness.host.world_id(),
+        harness.host.branch_id(),
+        harness.host.world_epoch(),
+        harness.revision,
+        SimQueryV1::GetCells(vitagene_protocol::sim::GetCellsQueryV1 {
+            snapshot: harness.snapshot(),
+            bounds: None,
+            page: vitagene_protocol::sim::PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        }),
+    );
+    let reply = harness.host.request(request).expect("cells reply");
+    assert_eq!(reply.status, SimStatus::Completed, "{reply:?}");
+    match reply.body {
+        SimReplyBodyV1::Result(SimReplyResultV1::Cells(page)) => {
+            page.cells.into_iter().map(|cell| cell.cell_id).collect()
+        }
+        other => panic!("unexpected GetCells body: {other:?}"),
+    }
+}
+
+fn lineage_map_query(snapshot: SnapshotRefV1, cell_id: u64, limit: u32) -> GetLineageMapQueryV1 {
+    GetLineageMapQueryV1 {
+        snapshot,
+        cell_id,
+        expand_cell_id: None,
+        max_depth: 4,
+        page: PageRequestV1 {
+            limit,
+            cursor: None,
+        },
+    }
+}
+
+#[test]
+fn lineage_explorer_smoke_real_host() {
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_DIVIDE_ASM).unwrap();
+    for _ in 0..40 {
+        sim.step().unwrap();
+        if sim.cells().len() >= 2 {
+            break;
+        }
+    }
+    assert!(sim.cells().len() >= 2, "must divide");
+    let mut harness = Harness::from_sim(sim);
+    let map = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetLineageMap(Box::new(lineage_map_query(snap, 1, 64)))
+    }) {
+        SimV2QueryResultV1::LineageMap(view) => *view,
+        other => panic!("expected lineage map, got {other:?}"),
+    };
+    assert_eq!(map.focus_cell_id, 1);
+    assert!(map.nodes.iter().any(|node| node.cell_id == 1));
+    assert_eq!(map.energy.sampling_interval_ticks, 60);
+    let journal = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetLineageJournal(Box::new(GetLineageJournalQueryV1 {
+            snapshot: snap,
+            focus_cell_id: 1,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        }))
+    }) {
+        SimV2QueryResultV1::LineageJournal(view) => *view,
+        other => panic!("expected lineage journal, got {other:?}"),
+    };
+    assert!(!journal.events.is_empty());
+    let genome = map.passport.genome.clone().expect("genome");
+    let compare = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::CompareGenomes(Box::new(CompareLineageGenomesQueryV1 {
+            snapshot: snap,
+            left: genome.clone(),
+            right: genome.clone(),
+            context: None,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        }))
+    }) {
+        SimV2QueryResultV1::GenomeComparison(view) => *view,
+        other => panic!("expected comparison, got {other:?}"),
+    };
+    assert!(compare.available);
+    assert!(compare.summary.identical);
+    let promoter = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::EvaluatePromoters(Box::new(EvaluateLineagePromotersQueryV1 {
+            snapshot: snap,
+            targets: vec![LineagePromoterTargetV1 {
+                cell_id: Some(1),
+                genome: genome.clone(),
+                gene_index: 0,
+            }],
+            energy_q16_16: 41 * 65_536,
+        }))
+    }) {
+        SimV2QueryResultV1::PromoterEvaluation(view) => *view,
+        other => panic!("expected promoter evaluation, got {other:?}"),
+    };
+    assert_eq!(
+        promoter.targets[0].outcome,
+        LineagePromoterOutcomeV1::Satisfied
+    );
+    let relationship = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetLineageRelationship(Box::new(GetLineageRelationshipQueryV1 {
+            snapshot: snap,
+            left_cell_id: 1,
+            right_cell_id: 2,
+        }))
+    }) {
+        SimV2QueryResultV1::LineageRelationship(view) => *view,
+        other => panic!("expected relationship, got {other:?}"),
+    };
+    assert_eq!(relationship.kind, LineageRelationshipKindV1::DirectAncestor);
+}
+
+#[test]
+fn lineage_promoters_match_fixture_truth_table_and_three_valued_inputs() {
+    let fixture = shared_lineage_fixture_v1();
+    let mut sim = Simulation::from_asm(
+        SimConfig {
+            initial_cells: 1,
+            max_cells: 4,
+            seed: 3,
+            ..SimConfig::default()
+        },
+        "GENE Gate WHEN ALL ENERGY >= 48 AND ACTIVE:1 == 1\n    HALT\nEND\nGENE Helper\n    HALT\nEND\n",
+    )
+    .unwrap();
+    let cell = sim.cells().iter().next().unwrap().id;
+    // Silence gene 1 so ACTIVE:1 is observably false in the frozen snapshot.
+    let mask = &mut sim.vm_states.get_mut(&cell).unwrap().epigenome;
+    mask.prepare_for(2);
+    mask.silence(1);
+    let threshold_56 = lineage_intern(
+        &mut sim,
+        "GENE Divide PRIORITY 0 WHEN ENERGY >= 56\n    HALT\nEND\n",
+    );
+    let threshold_32 = lineage_intern(
+        &mut sim,
+        "GENE Divide PRIORITY 0 WHEN ENERGY >= 32\n    HALT\nEND\n",
+    );
+    let ref_56 = lineage_ref(&sim, threshold_56);
+    let ref_32 = lineage_ref(&sim, threshold_32);
+    let gate_genome = sim.cells().get(cell).unwrap().genome;
+    let gate_ref = lineage_ref(&sim, gate_genome);
+    let nutrient_genome = lineage_intern(
+        &mut sim,
+        "GENE Nutrient WHEN NUTRIENTS >= 1\n    HALT\nEND\n",
+    );
+    let nutrient_ref = lineage_ref(&sim, nutrient_genome);
+    let any_genome = lineage_intern(
+        &mut sim,
+        "GENE Gate WHEN ANY ENERGY >= 56 OR ACTIVE:1 == 1\n    HALT\nEND\nGENE Helper\n    HALT\nEND\n",
+    );
+    let any_ref = lineage_ref(&sim, any_genome);
+    let missing_ref = GenomeRefV1::new(1, vitagene_protocol::Digest::from_bytes([0xAA; 32]));
+    let unsupported_ref = GenomeRefV1::new(99, ref_56.digest);
+    let mut harness = Harness::from_sim(sim);
+    let hash = harness.host.state_hash().expect("hash");
+
+    for case in &fixture.promoter_truth_table {
+        let view = match harness.complete(|snap| {
+            SimV2QueryPayloadV1::EvaluatePromoters(Box::new(EvaluateLineagePromotersQueryV1 {
+                snapshot: snap,
+                targets: vec![
+                    LineagePromoterTargetV1 {
+                        cell_id: None,
+                        genome: ref_56.clone(),
+                        gene_index: 0,
+                    },
+                    LineagePromoterTargetV1 {
+                        cell_id: None,
+                        genome: ref_32.clone(),
+                        gene_index: 0,
+                    },
+                ],
+                energy_q16_16: case.energy_q16_16,
+            }))
+        }) {
+            SimV2QueryResultV1::PromoterEvaluation(view) => *view,
+            other => panic!("expected promoter result, got {other:?}"),
+        };
+        assert_eq!(view.energy_q16_16, case.energy_q16_16);
+        assert_eq!(view.targets.len(), 2);
+        assert_eq!(
+            view.targets[0].outcome, case.outcome_56,
+            "56u at {}",
+            case.energy_q16_16
+        );
+        assert_eq!(
+            view.targets[1].outcome, case.outcome_32,
+            "32u at {}",
+            case.energy_q16_16
+        );
+        assert_eq!(
+            view.targets[0].conditions[0].origin,
+            LineageInputOriginV1::PlayerOverride
+        );
+        assert_eq!(
+            view.targets[0].inputs[0].value_q16_16,
+            Some(case.energy_q16_16)
+        );
+    }
+
+    let view = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::EvaluatePromoters(Box::new(EvaluateLineagePromotersQueryV1 {
+            snapshot: snap,
+            targets: vec![
+                LineagePromoterTargetV1 {
+                    cell_id: Some(cell.raw()),
+                    genome: gate_ref.clone(),
+                    gene_index: 0,
+                },
+                LineagePromoterTargetV1 {
+                    cell_id: None,
+                    genome: gate_ref.clone(),
+                    gene_index: 0,
+                },
+            ],
+            energy_q16_16: 48 * 65_536,
+        }))
+    }) {
+        SimV2QueryResultV1::PromoterEvaluation(view) => *view,
+        other => panic!("expected promoter result, got {other:?}"),
+    };
+    assert_eq!(
+        view.targets[0].outcome,
+        LineagePromoterOutcomeV1::Unsatisfied
+    );
+    assert_eq!(
+        view.targets[0].conditions[0].outcome,
+        LineageTruthV1::True,
+        "ENERGY >= 48"
+    );
+    assert_eq!(
+        view.targets[0].conditions[1].outcome,
+        LineageTruthV1::False,
+        "ACTIVE:1 silenced in snapshot"
+    );
+    assert_eq!(
+        view.targets[0].conditions[1].origin,
+        LineageInputOriginV1::Snapshot
+    );
+    assert_eq!(
+        view.targets[1].outcome,
+        LineagePromoterOutcomeV1::Unavailable
+    );
+    assert_eq!(
+        view.targets[1].unavailable_reason,
+        Some(LineageUnavailableReasonV1::MissingGeneActivity)
+    );
+
+    let edge = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::EvaluatePromoters(Box::new(EvaluateLineagePromotersQueryV1 {
+            snapshot: snap,
+            targets: vec![
+                LineagePromoterTargetV1 {
+                    cell_id: Some(999),
+                    genome: nutrient_ref.clone(),
+                    gene_index: 0,
+                },
+                LineagePromoterTargetV1 {
+                    cell_id: Some(cell.raw()),
+                    genome: ref_56.clone(),
+                    gene_index: 99,
+                },
+            ],
+            energy_q16_16: 41 * 65_536,
+        }))
+    }) {
+        SimV2QueryResultV1::PromoterEvaluation(view) => *view,
+        other => panic!("expected promoter result, got {other:?}"),
+    };
+    assert_eq!(
+        edge.targets[0].outcome,
+        LineagePromoterOutcomeV1::Unavailable
+    );
+    assert_eq!(
+        edge.targets[0].unavailable_reason,
+        Some(LineageUnavailableReasonV1::MissingChannelInput)
+    );
+    assert_eq!(
+        edge.targets[0].conditions[0].origin,
+        LineageInputOriginV1::Missing
+    );
+    assert_eq!(
+        edge.targets[1].outcome,
+        LineagePromoterOutcomeV1::Unavailable
+    );
+    assert_eq!(
+        edge.targets[1].unavailable_reason,
+        Some(LineageUnavailableReasonV1::GeneNotFound)
+    );
+    // A snapshot cell supplies non-energy channels with Snapshot origin.
+    let snapshot_channel = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::EvaluatePromoters(Box::new(EvaluateLineagePromotersQueryV1 {
+            snapshot: snap,
+            targets: vec![LineagePromoterTargetV1 {
+                cell_id: Some(cell.raw()),
+                genome: nutrient_ref,
+                gene_index: 0,
+            }],
+            energy_q16_16: 41 * 65_536,
+        }))
+    }) {
+        SimV2QueryResultV1::PromoterEvaluation(view) => *view,
+        other => panic!("expected promoter result, got {other:?}"),
+    };
+    assert_eq!(
+        snapshot_channel.targets[0].conditions[0].origin,
+        LineageInputOriginV1::Snapshot
+    );
+    assert!(snapshot_channel.targets[0].outcome != LineagePromoterOutcomeV1::Unavailable);
+    // ANY with a false active gene and low energy is unsatisfied; high energy
+    // satisfies it through the standard Promoter::is_satisfied semantics.
+    let any_low = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::EvaluatePromoters(Box::new(EvaluateLineagePromotersQueryV1 {
+            snapshot: snap,
+            targets: vec![LineagePromoterTargetV1 {
+                cell_id: Some(cell.raw()),
+                genome: any_ref.clone(),
+                gene_index: 0,
+            }],
+            energy_q16_16: 10 * 65_536,
+        }))
+    }) {
+        SimV2QueryResultV1::PromoterEvaluation(view) => *view,
+        other => panic!("expected promoter result, got {other:?}"),
+    };
+    assert_eq!(
+        any_low.targets[0].outcome,
+        LineagePromoterOutcomeV1::Unsatisfied
+    );
+    let any_high = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::EvaluatePromoters(Box::new(EvaluateLineagePromotersQueryV1 {
+            snapshot: snap,
+            targets: vec![LineagePromoterTargetV1 {
+                cell_id: Some(cell.raw()),
+                genome: any_ref,
+                gene_index: 0,
+            }],
+            energy_q16_16: 56 * 65_536,
+        }))
+    }) {
+        SimV2QueryResultV1::PromoterEvaluation(view) => *view,
+        other => panic!("expected promoter result, got {other:?}"),
+    };
+    assert_eq!(
+        any_high.targets[0].outcome,
+        LineagePromoterOutcomeV1::Satisfied
+    );
+
+    let missing = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::EvaluatePromoters(Box::new(EvaluateLineagePromotersQueryV1 {
+            snapshot: snap,
+            targets: vec![
+                LineagePromoterTargetV1 {
+                    cell_id: None,
+                    genome: missing_ref,
+                    gene_index: 0,
+                },
+                LineagePromoterTargetV1 {
+                    cell_id: None,
+                    genome: unsupported_ref,
+                    gene_index: 0,
+                },
+            ],
+            energy_q16_16: 41 * 65_536,
+        }))
+    }) {
+        SimV2QueryResultV1::PromoterEvaluation(view) => *view,
+        other => panic!("expected promoter result, got {other:?}"),
+    };
+    assert_eq!(
+        missing.targets[0].unavailable_reason,
+        Some(LineageUnavailableReasonV1::MissingGenome)
+    );
+    assert_eq!(
+        missing.targets[1].unavailable_reason,
+        Some(LineageUnavailableReasonV1::UnsupportedGenome)
+    );
+    assert_eq!(harness.host.state_hash().expect("hash"), hash);
+}
+
+#[test]
+fn lineage_promoters_any_all_gene_activity_origins_and_q16_boundaries() {
+    let sim = Simulation::from_asm(
+        SimConfig {
+            initial_cells: 1,
+            max_cells: 4,
+            seed: 3,
+            ..SimConfig::default()
+        },
+        "GENE Gate WHEN ALL ENERGY >= 41 AND ACTIVE:0 == 1\n    HALT\nEND\nGENE LightGate WHEN ANY LIGHT < 0.1 OR ENERGY >= 2400\n    HALT\nEND\n",
+    )
+    .unwrap();
+    let cell = sim.cells().iter().next().unwrap().id;
+    let genome = sim.cells().get(cell).unwrap().genome;
+    let genome_ref = lineage_ref(&sim, genome);
+    let mut harness = Harness::from_sim(sim);
+    let hash_before = harness.host.state_hash().expect("hash");
+    let summary_before = harness.v1_summary();
+
+    let evaluate =
+        |harness: &mut Harness, targets: Vec<LineagePromoterTargetV1>, energy_q16_16: i32| {
+            match harness.complete(|snap| {
+                SimV2QueryPayloadV1::EvaluatePromoters(Box::new(EvaluateLineagePromotersQueryV1 {
+                    snapshot: snap,
+                    targets,
+                    energy_q16_16,
+                }))
+            }) {
+                SimV2QueryResultV1::PromoterEvaluation(view) => *view,
+                other => panic!("expected promoter evaluation, got {other:?}"),
+            }
+        };
+
+    let any_target = LineagePromoterTargetV1 {
+        cell_id: Some(cell.raw()),
+        genome: genome_ref.clone(),
+        gene_index: 1,
+    };
+    for (energy_u, energy_ge_2400) in [(41, false), (2399, false), (2400, true)] {
+        let view = evaluate(
+            &mut harness,
+            vec![any_target.clone(), any_target.clone()],
+            energy_u * 65_536,
+        );
+        assert_eq!(view.targets.len(), 2);
+        assert_eq!(
+            view.targets[0], view.targets[1],
+            "same promoter and same inputs must evaluate identically"
+        );
+        let result = &view.targets[0];
+        assert_eq!(result.gene_name.as_deref(), Some("LightGate"));
+        let promoter = result.promoter.as_ref().expect("promoter");
+        assert_eq!(promoter.logic, LineagePromoterLogicV1::Any);
+        assert_eq!(result.logic, Some(LineagePromoterLogicV1::Any));
+        assert_eq!(result.conditions.len(), 2);
+        let light = &result.conditions[0];
+        assert_eq!(
+            light.condition.source_kind,
+            LineageConditionSourceKindV1::Channel
+        );
+        assert_eq!(light.condition.source_index, 2, "LIGHT is channel 2");
+        assert_eq!(light.origin, LineageInputOriginV1::Snapshot);
+        let light_value = light.value_q16_16.expect("snapshot light value");
+        let light_truth = match light.condition.op {
+            LineageCompareOpV1::Lt => light_value < light.condition.threshold_q16_16,
+            LineageCompareOpV1::Le => light_value <= light.condition.threshold_q16_16,
+            LineageCompareOpV1::Gt => light_value > light.condition.threshold_q16_16,
+            LineageCompareOpV1::Ge => light_value >= light.condition.threshold_q16_16,
+            LineageCompareOpV1::Eq => light_value == light.condition.threshold_q16_16,
+            LineageCompareOpV1::Ne => light_value != light.condition.threshold_q16_16,
+        };
+        assert_eq!(
+            light.outcome,
+            if light_truth {
+                LineageTruthV1::True
+            } else {
+                LineageTruthV1::False
+            }
+        );
+        let energy = &result.conditions[1];
+        assert_eq!(energy.origin, LineageInputOriginV1::PlayerOverride);
+        assert_eq!(energy.value_q16_16, Some(energy_u * 65_536));
+        assert_eq!(
+            energy.outcome,
+            if energy_ge_2400 {
+                LineageTruthV1::True
+            } else {
+                LineageTruthV1::False
+            }
+        );
+        assert_eq!(
+            result.outcome,
+            if light.outcome == LineageTruthV1::True || energy_ge_2400 {
+                LineagePromoterOutcomeV1::Satisfied
+            } else {
+                LineagePromoterOutcomeV1::Unsatisfied
+            }
+        );
+        assert!(result.inputs.iter().any(|input| {
+            input.source_kind == LineageConditionSourceKindV1::Channel
+                && input.source_index == 2
+                && input.origin == LineageInputOriginV1::Snapshot
+                && input.value_q16_16 == Some(light_value)
+        }));
+        assert!(result.inputs.iter().any(|input| {
+            input.source_kind == LineageConditionSourceKindV1::Channel
+                && input.source_index == 1
+                && input.origin == LineageInputOriginV1::PlayerOverride
+                && input.value_q16_16 == Some(energy_u * 65_536)
+        }));
+    }
+
+    // ALL + GeneActive from the snapshot, plus byte-exact Q16.16 boundary at 41 u.
+    let all_target = LineagePromoterTargetV1 {
+        cell_id: Some(cell.raw()),
+        genome: genome_ref.clone(),
+        gene_index: 0,
+    };
+    let exact_41 = evaluate(&mut harness, vec![all_target.clone()], 41 * 65_536);
+    let all = &exact_41.targets[0];
+    assert_eq!(all.outcome, LineagePromoterOutcomeV1::Satisfied);
+    assert_eq!(all.conditions[0].outcome, LineageTruthV1::True);
+    assert_eq!(
+        all.conditions[0].origin,
+        LineageInputOriginV1::PlayerOverride
+    );
+    assert_eq!(all.conditions[0].value_q16_16, Some(41 * 65_536));
+    assert_eq!(
+        all.conditions[1].condition.source_kind,
+        LineageConditionSourceKindV1::GeneActive
+    );
+    assert_eq!(all.conditions[1].condition.source_index, 0);
+    assert_eq!(all.conditions[1].origin, LineageInputOriginV1::Snapshot);
+    assert_eq!(all.conditions[1].value_q16_16, Some(65_536));
+    assert_eq!(all.conditions[1].outcome, LineageTruthV1::True);
+    let below_41 = evaluate(&mut harness, vec![all_target], 41 * 65_536 - 1);
+    let all_below = &below_41.targets[0];
+    assert_eq!(all_below.outcome, LineagePromoterOutcomeV1::Unsatisfied);
+    assert_eq!(all_below.conditions[0].outcome, LineageTruthV1::False);
+    assert_eq!(all_below.conditions[0].value_q16_16, Some(41 * 65_536 - 1));
+    assert!(
+        all_below
+            .inputs
+            .iter()
+            .any(|input| input.source_index == 1 && input.value_q16_16 == Some(41 * 65_536 - 1))
+    );
+
+    // Unknown inputs stay conservative (Unavailable), even when ANY has a
+    // true branch or ALL has a false branch.
+    let missing_light = evaluate(
+        &mut harness,
+        vec![LineagePromoterTargetV1 {
+            cell_id: None,
+            genome: genome_ref.clone(),
+            gene_index: 1,
+        }],
+        2400 * 65_536,
+    );
+    let unknown_any = &missing_light.targets[0];
+    assert_eq!(unknown_any.outcome, LineagePromoterOutcomeV1::Unavailable);
+    assert_eq!(
+        unknown_any.unavailable_reason,
+        Some(LineageUnavailableReasonV1::MissingChannelInput)
+    );
+    assert_eq!(unknown_any.conditions[0].outcome, LineageTruthV1::Unknown);
+    assert_eq!(
+        unknown_any.conditions[0].origin,
+        LineageInputOriginV1::Missing
+    );
+    assert_eq!(unknown_any.conditions[0].value_q16_16, None);
+    assert_eq!(
+        unknown_any.conditions[0].unavailable_reason,
+        Some(LineageUnavailableReasonV1::MissingChannelInput)
+    );
+    assert_eq!(unknown_any.conditions[1].outcome, LineageTruthV1::True);
+    assert_eq!(
+        unknown_any.conditions[1].origin,
+        LineageInputOriginV1::PlayerOverride
+    );
+
+    let missing_cell = evaluate(
+        &mut harness,
+        vec![LineagePromoterTargetV1 {
+            cell_id: Some(999),
+            genome: genome_ref.clone(),
+            gene_index: 1,
+        }],
+        41 * 65_536,
+    );
+    let dead_or_missing = &missing_cell.targets[0];
+    assert_eq!(
+        dead_or_missing.outcome,
+        LineagePromoterOutcomeV1::Unavailable
+    );
+    assert_eq!(
+        dead_or_missing.unavailable_reason,
+        Some(LineageUnavailableReasonV1::MissingChannelInput)
+    );
+    assert_eq!(
+        dead_or_missing.conditions[0].origin,
+        LineageInputOriginV1::Missing
+    );
+    assert_eq!(
+        dead_or_missing.conditions[1].origin,
+        LineageInputOriginV1::PlayerOverride
+    );
+
+    let missing_activity = evaluate(
+        &mut harness,
+        vec![LineagePromoterTargetV1 {
+            cell_id: None,
+            genome: genome_ref.clone(),
+            gene_index: 0,
+        }],
+        41 * 65_536,
+    );
+    let no_activity = &missing_activity.targets[0];
+    assert_eq!(no_activity.outcome, LineagePromoterOutcomeV1::Unavailable);
+    assert_eq!(
+        no_activity.unavailable_reason,
+        Some(LineageUnavailableReasonV1::MissingGeneActivity)
+    );
+    assert_eq!(no_activity.conditions[0].outcome, LineageTruthV1::True);
+    assert_eq!(no_activity.conditions[1].outcome, LineageTruthV1::Unknown);
+    assert_eq!(
+        no_activity.conditions[1].origin,
+        LineageInputOriginV1::Missing
+    );
+    assert_eq!(
+        no_activity.conditions[1].unavailable_reason,
+        Some(LineageUnavailableReasonV1::MissingGeneActivity)
+    );
+
+    let gene_missing = evaluate(
+        &mut harness,
+        vec![LineagePromoterTargetV1 {
+            cell_id: Some(cell.raw()),
+            genome: genome_ref,
+            gene_index: 9,
+        }],
+        41 * 65_536,
+    );
+    assert_eq!(
+        gene_missing.targets[0].outcome,
+        LineagePromoterOutcomeV1::Unavailable
+    );
+    assert_eq!(
+        gene_missing.targets[0].unavailable_reason,
+        Some(LineageUnavailableReasonV1::GeneNotFound)
+    );
+
+    // Read-only: no state/revision/tick/pause changes.
+    assert_eq!(harness.host.state_hash().unwrap(), hash_before);
+    let summary_after = harness.v1_summary();
+    assert_eq!(summary_after.state, summary_before.state);
+    assert_eq!(summary_after.snapshot, summary_before.snapshot);
+    assert_eq!(harness.revision, 0);
+    assert_eq!(harness.tick, 0);
+}
+
+#[test]
+fn lineage_compare_genomes_full_diff_pages_unavailable_and_bounds() {
+    let mut sim = Simulation::from_asm(
+        SimConfig {
+            initial_cells: 0,
+            max_cells: 4,
+            seed: 5,
+            ..SimConfig::default()
+        },
+        LINEAGE_IDLE_ASM,
+    )
+    .unwrap();
+    let base = lineage_intern(
+        &mut sim,
+        "GENE A PRIORITY 1\n    LOAD R0, #1\n    HALT\nEND\n",
+    );
+    let operand = lineage_intern(
+        &mut sim,
+        "GENE A PRIORITY 1\n    LOAD R0, #2\n    HALT\nEND\n",
+    );
+    let inserted = lineage_intern(
+        &mut sim,
+        "GENE A PRIORITY 1\n    LOAD R0, #1\n    LOAD R1, #3\n    HALT\nEND\n",
+    );
+    let promoter_56 = lineage_intern(
+        &mut sim,
+        "GENE A PRIORITY 1 WHEN ENERGY >= 56\n    HALT\nEND\n",
+    );
+    let promoter_32 = lineage_intern(
+        &mut sim,
+        "GENE A PRIORITY 1 WHEN ENERGY >= 32\n    HALT\nEND\n",
+    );
+    let const_1 = lineage_intern(
+        &mut sim,
+        "CONST 1\nGENE A PRIORITY 1\n    LOAD R0, POOL[0]\n    HALT\nEND\n",
+    );
+    let const_2 = lineage_intern(
+        &mut sim,
+        "CONST 2\nGENE A PRIORITY 1\n    LOAD R0, POOL[0]\n    HALT\nEND\n",
+    );
+    let noncoding_a = lineage_intern(&mut sim, "NONCODING 01\nGENE A\n    HALT\nEND\n");
+    let noncoding_b = lineage_intern(&mut sim, "NONCODING 02\nGENE A\n    HALT\nEND\n");
+    let duplicate_a = lineage_intern(
+        &mut sim,
+        "GENE Dup\n    HALT\nEND\nGENE Dup\n    HALT\nEND\n",
+    );
+    let duplicate_b = lineage_intern(
+        &mut sim,
+        "GENE Dup\n    HALT\nEND\nGENE Dup\n    LOAD R0, #7\n    HALT\nEND\n",
+    );
+    let mut many_left_asm = String::from("GENE Many\n");
+    let mut many_right_asm = String::from("GENE Many\n");
+    for index in 0..10 {
+        many_left_asm.push_str(&format!("    LOAD R0, #{index}\n"));
+        many_right_asm.push_str(&format!("    LOAD R0, #{}\n", index + 10));
+    }
+    many_left_asm.push_str("    HALT\nEND\n");
+    many_right_asm.push_str("    HALT\nEND\n");
+    let many_left = lineage_intern(&mut sim, &many_left_asm);
+    let many_right = lineage_intern(&mut sim, &many_right_asm);
+    let base_genome = assemble("GENE A PRIORITY 1\n    LOAD R0, #1\n    HALT\nEND\n").unwrap();
+    let mutator_genome = base_genome
+        .clone()
+        .with_mutator_locus(vitagene_genome::MutatorLocus::uniform(32_768));
+    let mutator_id = sim.genomes.intern_genome(&mutator_genome).unwrap();
+    let ref_base = lineage_ref(&sim, base);
+    let ref_operand = lineage_ref(&sim, operand);
+    let ref_inserted = lineage_ref(&sim, inserted);
+    let ref_p56 = lineage_ref(&sim, promoter_56);
+    let ref_p32 = lineage_ref(&sim, promoter_32);
+    let ref_c1 = lineage_ref(&sim, const_1);
+    let ref_c2 = lineage_ref(&sim, const_2);
+    let ref_n1 = lineage_ref(&sim, noncoding_a);
+    let ref_n2 = lineage_ref(&sim, noncoding_b);
+    let ref_d1 = lineage_ref(&sim, duplicate_a);
+    let ref_d2 = lineage_ref(&sim, duplicate_b);
+    let ref_many_l = lineage_ref(&sim, many_left);
+    let ref_many_r = lineage_ref(&sim, many_right);
+    let ref_mutator = lineage_ref(&sim, mutator_id);
+    let mut harness = Harness::from_sim(sim);
+
+    let compare = |harness: &mut Harness,
+                   left: GenomeRefV1,
+                   right: GenomeRefV1,
+                   context: Option<LineageCompareContextV1>,
+                   limit: u32| {
+        match harness.complete(|snap| {
+            SimV2QueryPayloadV1::CompareGenomes(Box::new(CompareLineageGenomesQueryV1 {
+                snapshot: snap,
+                left,
+                right,
+                context,
+                page: PageRequestV1 {
+                    limit,
+                    cursor: None,
+                },
+            }))
+        }) {
+            SimV2QueryResultV1::GenomeComparison(view) => *view,
+            other => panic!("expected comparison, got {other:?}"),
+        }
+    };
+
+    let replaced = compare(
+        &mut harness,
+        ref_base.clone(),
+        ref_operand.clone(),
+        None,
+        64,
+    );
+    assert!(replaced.available);
+    assert_eq!(replaced.summary.instructions_replaced, 1);
+    assert_eq!(replaced.instructions.len(), 1);
+    let row = &replaced.instructions[0];
+    assert_eq!(row.kind, LineageWordDiffKindV1::Replaced);
+    assert!(row.left_word.is_some() && row.right_word.is_some());
+    assert!(row.left_text.as_deref().unwrap().contains("LOAD"));
+    assert!(row.right_text.as_deref().unwrap().contains("LOAD"));
+    assert!(row.left_line.is_some() && row.right_line.is_some());
+    assert!(!row.left_context.is_empty() || row.left_line == Some(2));
+    assert_eq!(replaced.genes.len(), 1);
+    assert_eq!(replaced.genes[0].kind, LineageGeneDiffKindV1::Modified);
+    assert!(!replaced.summary.identical);
+
+    let inserted_view = compare(
+        &mut harness,
+        ref_base.clone(),
+        ref_inserted.clone(),
+        None,
+        64,
+    );
+    let kinds: Vec<_> = inserted_view.instructions.iter().map(|r| r.kind).collect();
+    assert!(kinds.contains(&LineageWordDiffKindV1::Inserted));
+    assert_eq!(inserted_view.summary.instructions_inserted, 1);
+    let deleted_view = compare(&mut harness, ref_inserted, ref_base.clone(), None, 64);
+    assert!(
+        deleted_view
+            .instructions
+            .iter()
+            .any(|r| r.kind == LineageWordDiffKindV1::Removed)
+    );
+
+    let promoter_view = compare(&mut harness, ref_p56.clone(), ref_p32.clone(), None, 64);
+    assert_eq!(promoter_view.summary.promoter_changes, 1);
+    assert_eq!(promoter_view.summary.instructions_replaced, 0);
+    assert!(promoter_view.instructions.is_empty());
+    assert!(promoter_view.genes[0].promoter_changed);
+    assert!(promoter_view.genes[0].promoter_left.is_some());
+    assert!(promoter_view.genes[0].promoter_right.is_some());
+
+    let const_view = compare(&mut harness, ref_c1, ref_c2, None, 64);
+    assert_eq!(const_view.summary.constant_diffs, 1);
+    assert_eq!(
+        const_view.constants[0].kind,
+        LineageConstantDiffKindV1::Changed
+    );
+    assert_eq!(const_view.constants[0].left, Some(65_536));
+    assert_eq!(const_view.constants[0].right, Some(131_072));
+
+    let noncoding_view = compare(&mut harness, ref_n1, ref_n2, None, 64);
+    assert!(noncoding_view.summary.noncoding_changed);
+    assert_eq!(noncoding_view.noncoding.differing_bytes, 1);
+    assert_eq!(
+        noncoding_view.genes[0].kind,
+        LineageGeneDiffKindV1::Identical
+    );
+
+    let duplicate_view = compare(&mut harness, ref_d1, ref_d2, None, 64);
+    assert_eq!(duplicate_view.genes.len(), 2);
+    assert_eq!(
+        duplicate_view.genes[0].kind,
+        LineageGeneDiffKindV1::Identical
+    );
+    assert_eq!(duplicate_view.genes[0].name_left.as_deref(), Some("Dup"));
+    assert_eq!(
+        duplicate_view.genes[1].kind,
+        LineageGeneDiffKindV1::Modified
+    );
+    assert_eq!(duplicate_view.genes[1].name_right.as_deref(), Some("Dup"));
+
+    let mutator_view = compare(&mut harness, ref_base.clone(), ref_mutator, None, 64);
+    assert!(mutator_view.summary.mutator_changed);
+    assert_eq!(
+        mutator_view
+            .left_description
+            .as_ref()
+            .unwrap()
+            .format_version,
+        1
+    );
+    assert_eq!(
+        mutator_view
+            .right_description
+            .as_ref()
+            .unwrap()
+            .format_version,
+        2
+    );
+    assert!(
+        mutator_view
+            .right_description
+            .as_ref()
+            .unwrap()
+            .mutator
+            .is_some()
+    );
+
+    // Pagination: rows never repeat or disappear and cursors bind to the query.
+    let mut offset_pages = Vec::new();
+    let request = harness.build_request(SimV2QueryPayloadV1::CompareGenomes(Box::new(
+        CompareLineageGenomesQueryV1 {
+            snapshot: harness.snapshot(),
+            left: ref_many_l.clone(),
+            right: ref_many_r.clone(),
+            context: None,
+            page: PageRequestV1 {
+                limit: 3,
+                cursor: None,
+            },
+        },
+    )));
+    let mut reply = harness.send_request(request);
+    loop {
+        let view = match expect_completed(reply) {
+            SimV2QueryResultV1::GenomeComparison(view) => *view,
+            other => panic!("expected comparison, got {other:?}"),
+        };
+        assert_eq!(view.total_instruction_diffs, 10);
+        offset_pages.extend(view.instructions.iter().map(|r| (r.gene_index, r.pc)));
+        match view.next_cursor {
+            Some(cursor) => {
+                let next = harness.build_request(SimV2QueryPayloadV1::CompareGenomes(Box::new(
+                    CompareLineageGenomesQueryV1 {
+                        snapshot: harness.snapshot(),
+                        left: ref_many_l.clone(),
+                        right: ref_many_r.clone(),
+                        context: None,
+                        page: PageRequestV1 {
+                            limit: 3,
+                            cursor: Some(cursor),
+                        },
+                    },
+                )));
+                reply = harness.send_request(next);
+            }
+            None => break,
+        }
+    }
+    offset_pages.sort();
+    assert_eq!(offset_pages, (0..10).map(|pc| (0, pc)).collect::<Vec<_>>());
+    let swapped = compare(
+        &mut harness,
+        ref_many_r.clone(),
+        ref_many_l.clone(),
+        None,
+        64,
+    );
+    assert_eq!(swapped.total_instruction_diffs, 10);
+    assert_eq!(swapped.left, ref_many_r);
+    assert_ne!(
+        swapped.instructions[0].left_word,
+        swapped.instructions[0].right_word
+    );
+
+    let page1 = compare(
+        &mut harness,
+        ref_many_l.clone(),
+        ref_many_r.clone(),
+        None,
+        3,
+    );
+    let cursor = page1.next_cursor.clone().expect("next cursor");
+    let wrong_limit = harness.build_request(SimV2QueryPayloadV1::CompareGenomes(Box::new(
+        CompareLineageGenomesQueryV1 {
+            snapshot: harness.snapshot(),
+            left: ref_many_l.clone(),
+            right: ref_many_r.clone(),
+            context: None,
+            page: PageRequestV1 {
+                limit: 4,
+                cursor: Some(cursor.clone()),
+            },
+        },
+    )));
+    expect_rejected(
+        harness.send_request(wrong_limit),
+        SimErrorCode::InvalidPayload,
+    );
+    let old_snapshot = harness.snapshot();
+    harness.step(1);
+    let stale = harness.build_request(SimV2QueryPayloadV1::CompareGenomes(Box::new(
+        CompareLineageGenomesQueryV1 {
+            snapshot: old_snapshot,
+            left: ref_many_l.clone(),
+            right: ref_many_r.clone(),
+            context: None,
+            page: PageRequestV1 {
+                limit: 3,
+                cursor: Some(cursor),
+            },
+        },
+    )));
+    expect_rejected(harness.send_request(stale), SimErrorCode::StaleSnapshot);
+
+    let missing_ref = GenomeRefV1::new(1, vitagene_protocol::Digest::from_bytes([0xBB; 32]));
+    let unavailable = compare(&mut harness, missing_ref, ref_base.clone(), None, 64);
+    assert!(!unavailable.available);
+    assert_eq!(
+        unavailable.unavailable_side,
+        Some(LineageGenomeSideV1::Left)
+    );
+    assert_eq!(
+        unavailable.unavailable_reason,
+        Some(LineageUnavailableReasonV1::MissingGenome)
+    );
+    assert!(unavailable.left_description.is_none());
+    assert!(unavailable.right_description.is_some());
+    assert!(
+        unavailable
+            .gaps
+            .contains(&LineageUnavailableReasonV1::MissingGenome)
+    );
+
+    // Host query work budget rejects a heavy comparison honestly.
+    let mut sim_budget = Simulation::from_asm(
+        SimConfig {
+            initial_cells: 0,
+            max_cells: 2,
+            seed: 5,
+            ..SimConfig::default()
+        },
+        LINEAGE_IDLE_ASM,
+    )
+    .unwrap();
+    let b1 = lineage_intern(&mut sim_budget, &many_left_asm);
+    let b2 = lineage_intern(&mut sim_budget, &many_right_asm);
+    let bref1 = lineage_ref(&sim_budget, b1);
+    let bref2 = lineage_ref(&sim_budget, b2);
+    let host = SimHost::spawn_with_limits(
+        sim_budget,
+        crate::host::HOST_WORLD_ID,
+        crate::host::HOST_BRANCH_ID,
+        crate::host::HOST_WORLD_EPOCH,
+        crate::host::HostLimits {
+            query_work_budget: 2,
+            ..crate::host::HostLimits::default()
+        },
+    )
+    .unwrap();
+    let request = SimV2QueryRequest {
+        protocol_major: SIM_V2_QUERY_PROTOCOL_MAJOR,
+        protocol_minor: LINEAGE_EXPLORER_MINOR,
+        request_id: 1,
+        session_id: SESSION,
+        world_id: host.world_id(),
+        branch_id: host.branch_id(),
+        world_epoch: host.world_epoch(),
+        revision: 0,
+        payload: SimV2QueryPayloadV1::CompareGenomes(Box::new(CompareLineageGenomesQueryV1 {
+            snapshot: SnapshotRefV1 {
+                world_epoch: host.world_epoch(),
+                branch_id: host.branch_id(),
+                tick: 0,
+                revision: 0,
+                snapshot_token: None,
+            },
+            left: bref1,
+            right: bref2,
+            context: None,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        })),
+    };
+    let reply = host.request_v2_query(request).expect("reply");
+    expect_rejected(reply, SimErrorCode::QuotaExceeded);
+}
+
+#[test]
+fn lineage_compare_promoters_are_available_for_every_present_gene_and_swap() {
+    let mut sim = Simulation::from_asm(
+        SimConfig {
+            initial_cells: 0,
+            max_cells: 4,
+            seed: 5,
+            ..SimConfig::default()
+        },
+        LINEAGE_IDLE_ASM,
+    )
+    .unwrap();
+    let breathe_left = lineage_intern(
+        &mut sim,
+        "GENE Breathe PRIORITY 20 WHEN LIGHT < 0.1 OR ENERGY >= 2400\n    CONVERT R0, 1, 0\nEND\n",
+    );
+    let breathe_right = lineage_intern(
+        &mut sim,
+        "GENE Breathe PRIORITY 20 WHEN LIGHT < 0.1 OR ENERGY >= 2400\n    CMP R15, R6\nEND\n",
+    );
+    let promoter_56 = lineage_intern(
+        &mut sim,
+        "GENE Breathe PRIORITY 20 WHEN ENERGY >= 56\n    CMP R15, R6\nEND\n",
+    );
+    let only_one = lineage_intern(&mut sim, "GENE Only\n    HALT\nEND\n");
+    let with_extra = lineage_intern(
+        &mut sim,
+        "GENE Only\n    HALT\nEND\nGENE Extra\n    HALT\nEND\n",
+    );
+    let duplicate_a = lineage_intern(
+        &mut sim,
+        "GENE Dup\n    HALT\nEND\nGENE Dup\n    HALT\nEND\n",
+    );
+    let duplicate_b = lineage_intern(
+        &mut sim,
+        "GENE Dup\n    HALT\nEND\nGENE Dup\n    LOAD R0, #7\n    HALT\nEND\n",
+    );
+    let ref_l = lineage_ref(&sim, breathe_left);
+    let ref_r = lineage_ref(&sim, breathe_right);
+    let ref_p56 = lineage_ref(&sim, promoter_56);
+    let ref_one = lineage_ref(&sim, only_one);
+    let ref_extra = lineage_ref(&sim, with_extra);
+    let ref_dup_a = lineage_ref(&sim, duplicate_a);
+    let ref_dup_b = lineage_ref(&sim, duplicate_b);
+    let mut harness = Harness::from_sim(sim);
+
+    let compare = |harness: &mut Harness,
+                   left: GenomeRefV1,
+                   right: GenomeRefV1,
+                   context: Option<LineageCompareContextV1>,
+                   limit: u32| {
+        match harness.complete(|snap| {
+            SimV2QueryPayloadV1::CompareGenomes(Box::new(CompareLineageGenomesQueryV1 {
+                snapshot: snap,
+                left,
+                right,
+                context,
+                page: PageRequestV1 {
+                    limit,
+                    cursor: None,
+                },
+            }))
+        }) {
+            SimV2QueryResultV1::GenomeComparison(view) => *view,
+            other => panic!("expected comparison, got {other:?}"),
+        }
+    };
+
+    // #24/#66 shape: identical promoter, one replaced command.
+    let changed = compare(&mut harness, ref_l.clone(), ref_r.clone(), None, 64);
+    assert!(changed.available);
+    assert!(!changed.summary.identical);
+    assert_eq!(changed.summary.promoter_changes, 0);
+    assert_eq!(changed.summary.instructions_replaced, 1);
+    assert_eq!(changed.summary.genes_modified, 1);
+    assert_eq!(changed.genes.len(), 1);
+    let row = &changed.genes[0];
+    assert_eq!(row.kind, LineageGeneDiffKindV1::Modified);
+    assert!(!row.promoter_changed);
+    assert_eq!(row.promoter_left, row.promoter_right);
+    let promoter = row.promoter_left.as_ref().expect("left promoter present");
+    assert_eq!(row.promoter_right.as_ref(), Some(promoter));
+    assert_eq!(promoter.conditions.len(), 2);
+    assert!(promoter.conditions.iter().any(|condition| {
+        condition.source_kind == LineageConditionSourceKindV1::Channel
+            && condition.source_index == 1
+            && condition.op == LineageCompareOpV1::Ge
+            && condition.threshold_q16_16 == 2400 * 65_536
+    }));
+    assert_eq!(changed.instructions.len(), 1);
+    let diff = &changed.instructions[0];
+    assert_eq!(diff.gene_index, 0);
+    assert_eq!(diff.kind, LineageWordDiffKindV1::Replaced);
+    let left_text = diff.left_text.as_deref().expect("left text");
+    let right_text = diff.right_text.as_deref().expect("right text");
+    assert!(
+        left_text.contains("CONVERT R0, ENERGY, NUTRIENTS"),
+        "{left_text}"
+    );
+    assert_eq!(right_text, "CMP R15, R6");
+
+    // Swapping sides reverses the instruction direction, not the promoters.
+    let swapped = compare(&mut harness, ref_r.clone(), ref_l.clone(), None, 64);
+    assert_eq!(
+        swapped.genes[0].promoter_left,
+        swapped.genes[0].promoter_right
+    );
+    assert_eq!(
+        swapped.genes[0].promoter_left.as_ref(),
+        Some(promoter),
+        "same promoter on both sides after swap"
+    );
+    assert!(!swapped.genes[0].promoter_changed);
+    let swapped_diff = &swapped.instructions[0];
+    assert!(
+        swapped_diff
+            .left_text
+            .as_deref()
+            .unwrap()
+            .contains("CMP R15, R6")
+    );
+    assert!(
+        swapped_diff
+            .right_text
+            .as_deref()
+            .unwrap()
+            .contains("CONVERT R0, ENERGY, NUTRIENTS")
+    );
+
+    // Equal programs still expose both promoters for verification.
+    let equal = compare(&mut harness, ref_l.clone(), ref_l.clone(), None, 64);
+    assert!(equal.summary.identical);
+    assert_eq!(equal.summary.gene_diffs, 0);
+    assert_eq!(equal.summary.instruction_diffs, 0);
+    assert!(equal.instructions.is_empty());
+    assert_eq!(equal.genes.len(), 1);
+    assert_eq!(equal.genes[0].kind, LineageGeneDiffKindV1::Identical);
+    assert!(!equal.genes[0].promoter_changed);
+    assert_eq!(equal.genes[0].promoter_left, equal.genes[0].promoter_right);
+    assert!(equal.genes[0].promoter_left.is_some());
+
+    // Different conditions are still flagged and both are present.
+    let different = compare(&mut harness, ref_p56, ref_r, None, 64);
+    assert_eq!(different.summary.promoter_changes, 1);
+    assert!(different.genes[0].promoter_changed);
+    assert!(different.genes[0].promoter_left.is_some());
+    assert!(different.genes[0].promoter_right.is_some());
+    assert_ne!(
+        different.genes[0].promoter_left,
+        different.genes[0].promoter_right
+    );
+
+    // Added and removed genes have a promoter only on the side that exists.
+    let added = compare(&mut harness, ref_one.clone(), ref_extra.clone(), None, 64);
+    assert_eq!(added.genes.len(), 2);
+    assert_eq!(added.genes[0].kind, LineageGeneDiffKindV1::Identical);
+    assert!(added.genes[0].promoter_left.is_some() && added.genes[0].promoter_right.is_some());
+    assert_eq!(added.genes[1].kind, LineageGeneDiffKindV1::Added);
+    assert!(added.genes[1].promoter_left.is_none());
+    assert!(added.genes[1].promoter_right.is_some());
+    let removed = compare(&mut harness, ref_extra, ref_one, None, 64);
+    assert_eq!(removed.genes[1].kind, LineageGeneDiffKindV1::Removed);
+    assert!(removed.genes[1].promoter_left.is_some());
+    assert!(removed.genes[1].promoter_right.is_none());
+
+    // Duplicate gene names pair by index, not by name.
+    let duplicates = compare(&mut harness, ref_dup_a, ref_dup_b, None, 64);
+    assert_eq!(duplicates.genes.len(), 2);
+    assert_eq!(duplicates.genes[0].kind, LineageGeneDiffKindV1::Identical);
+    assert_eq!(duplicates.genes[1].kind, LineageGeneDiffKindV1::Modified);
+    assert!(duplicates.genes[0].promoter_left.is_some());
+    assert!(duplicates.genes[0].promoter_right.is_some());
+    assert!(duplicates.genes[1].promoter_left.is_some());
+    assert!(duplicates.genes[1].promoter_right.is_some());
+    assert_eq!(duplicates.genes[1].index, 1);
+    assert_eq!(duplicates.instructions[0].gene_index, 1);
+    assert_eq!(
+        duplicates.instructions[0].gene_name_left.as_deref(),
+        Some("Dup")
+    );
+    assert_eq!(
+        duplicates.instructions[0].gene_name_right.as_deref(),
+        Some("Dup")
+    );
+}
+
+#[test]
+fn lineage_compare_keeps_pair_context_and_snapshot_binding_across_pages() {
+    let mut sim = Simulation::from_asm(
+        SimConfig {
+            initial_cells: 0,
+            max_cells: 2,
+            seed: 5,
+            ..SimConfig::default()
+        },
+        LINEAGE_IDLE_ASM,
+    )
+    .unwrap();
+    let mut left_asm = String::from("GENE Many\n");
+    let mut right_asm = String::from("GENE Many\n");
+    for index in 0..8 {
+        left_asm.push_str(&format!("    LOAD R0, #{index}\n"));
+        right_asm.push_str(&format!("    LOAD R0, #{}\n", index + 10));
+    }
+    left_asm.push_str("    HALT\nEND\n");
+    right_asm.push_str("    HALT\nEND\n");
+    let left_id = lineage_intern(&mut sim, &left_asm);
+    let right_id = lineage_intern(&mut sim, &right_asm);
+    let left = lineage_ref(&sim, left_id);
+    let right = lineage_ref(&sim, right_id);
+    let mut harness = Harness::from_sim(sim);
+    let context = Some(LineageCompareContextV1 {
+        cell_id: 7,
+        parent_cell_id: Some(3),
+    });
+    let first = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::CompareGenomes(Box::new(CompareLineageGenomesQueryV1 {
+            snapshot: snap,
+            left: left.clone(),
+            right: right.clone(),
+            context: context.clone(),
+            page: PageRequestV1 {
+                limit: 3,
+                cursor: None,
+            },
+        }))
+    }) {
+        SimV2QueryResultV1::GenomeComparison(view) => *view,
+        other => panic!("expected comparison, got {other:?}"),
+    };
+    assert_eq!(first.total_instruction_diffs, 8);
+    let cursor = first.next_cursor.clone().expect("next cursor");
+    let second = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::CompareGenomes(Box::new(CompareLineageGenomesQueryV1 {
+            snapshot: snap,
+            left: left.clone(),
+            right: right.clone(),
+            context: context.clone(),
+            page: PageRequestV1 {
+                limit: 3,
+                cursor: Some(cursor.clone()),
+            },
+        }))
+    }) {
+        SimV2QueryResultV1::GenomeComparison(view) => *view,
+        other => panic!("expected comparison, got {other:?}"),
+    };
+    assert_eq!(second.left, left);
+    assert_eq!(second.right, right);
+    assert_eq!(second.instructions.len(), 3);
+    assert!(second.instructions[0].pc >= 3);
+    assert_eq!(second.total_instruction_diffs, 8);
+
+    let wrong_context = harness.build_request(SimV2QueryPayloadV1::CompareGenomes(Box::new(
+        CompareLineageGenomesQueryV1 {
+            snapshot: harness.snapshot(),
+            left: left.clone(),
+            right: right.clone(),
+            context: Some(LineageCompareContextV1 {
+                cell_id: 8,
+                parent_cell_id: Some(3),
+            }),
+            page: PageRequestV1 {
+                limit: 3,
+                cursor: Some(cursor.clone()),
+            },
+        },
+    )));
+    expect_rejected(
+        harness.send_request(wrong_context),
+        SimErrorCode::InvalidPayload,
+    );
+    let swapped = harness.build_request(SimV2QueryPayloadV1::CompareGenomes(Box::new(
+        CompareLineageGenomesQueryV1 {
+            snapshot: harness.snapshot(),
+            left: right.clone(),
+            right: left.clone(),
+            context: context.clone(),
+            page: PageRequestV1 {
+                limit: 3,
+                cursor: Some(cursor.clone()),
+            },
+        },
+    )));
+    expect_rejected(harness.send_request(swapped), SimErrorCode::InvalidPayload);
+    let old_snapshot = harness.snapshot();
+    harness.step(1);
+    let stale = harness.build_request(SimV2QueryPayloadV1::CompareGenomes(Box::new(
+        CompareLineageGenomesQueryV1 {
+            snapshot: old_snapshot,
+            left: left.clone(),
+            right: right.clone(),
+            context,
+            page: PageRequestV1 {
+                limit: 3,
+                cursor: Some(cursor),
+            },
+        },
+    )));
+    expect_rejected(harness.send_request(stale), SimErrorCode::StaleSnapshot);
+}
+
+#[test]
+fn lineage_injection_and_real_program_replacement_do_not_create_births() {
+    use vitagene_protocol::dto::GenomeV1;
+    use vitagene_protocol::sim_v2::{
+        InjectGenomeProposalV1, InterventionKindV1, ReplaceGenomeResetVmProposalV1,
+        SelectionOriginV1, SpawnPlacementV1,
+    };
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let founder = sim.cells().iter().next().unwrap().id;
+    let injected_genome = assemble("GENE Injected\n    HALT\nEND\n").unwrap();
+    let injected_bytes = injected_genome.encode().unwrap();
+    let result = sim
+        .apply_intervention(&InterventionKindV1::InjectGenome(InjectGenomeProposalV1 {
+            genome: GenomeV1::new(
+                u32::from(vitagene_genome::ISA_VERSION),
+                injected_bytes.clone(),
+            ),
+            placement: SpawnPlacementV1 {
+                x_q16_16: 5 * 65_536,
+                y_q16_16: 6 * 65_536,
+                orientation_q16_16: 0,
+            },
+            initial_matter_raw: 4_096,
+            initial_energy_raw: 65_536,
+            selection_origin: SelectionOriginV1::UserDirected,
+        }))
+        .expect("inject");
+    let injected_cell = match result.outcome {
+        crate::intervention::AppliedInterventionOutcome::InjectedGenome { cell_id, .. } => cell_id,
+        other => panic!("unexpected injection outcome: {other:?}"),
+    };
+    assert_ne!(injected_cell, founder.raw());
+    let mut harness = Harness::from_sim(sim);
+    let injected_map = lineage_map(&mut harness, injected_cell, 32);
+    assert_eq!(injected_map.passport.origin, LineageOriginKindV1::Injection);
+    assert!(injected_map.passport.origin_confirmed);
+    assert_eq!(injected_map.passport.birth_depth, Some(0));
+    assert_eq!(injected_map.passport.parent_cell_id, None);
+    assert!(
+        injected_map
+            .focus_events
+            .iter()
+            .any(|event| event.kind == LineageEventKindV1::Injection)
+    );
+    let founder_map = lineage_map(&mut harness, founder.raw(), 32);
+    assert_eq!(founder_map.passport.origin, LineageOriginKindV1::Founder);
+    let (relationship, reply) = lineage_relationship(&mut harness, founder.raw(), injected_cell);
+    expect_completed(reply);
+    assert_eq!(relationship.kind, LineageRelationshipKindV1::Unrelated);
+
+    // Real ReplaceGenomeResetVm keeps birth timestamp/depth and logs a
+    // ProgramReplacement event.
+    let mut replace_sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let original = replace_sim.cells().iter().next().unwrap().id;
+    let original_birth = replace_sim.career(original).unwrap().birth_tick;
+    let original_depth = replace_sim.career(original).unwrap().birth_depth;
+    let original_genome_ref = lineage_ref(
+        &replace_sim,
+        replace_sim.cells().get(original).unwrap().genome,
+    );
+    let replacement = assemble("GENE Replaced\n    LOAD R0, #3\n    HALT\nEND\n").unwrap();
+    replace_sim
+        .apply_intervention(&InterventionKindV1::ReplaceGenomeResetVm(
+            ReplaceGenomeResetVmProposalV1 {
+                cell_id: original.raw(),
+                expected_current_genome: original_genome_ref,
+                replacement_genome: GenomeV1::new(
+                    u32::from(vitagene_genome::ISA_VERSION),
+                    replacement.encode().unwrap(),
+                ),
+                selection_origin: SelectionOriginV1::UserDirected,
+            },
+        ))
+        .expect("replace");
+    let mut replace_harness = Harness::from_sim(replace_sim);
+    let map = lineage_map(&mut replace_harness, original.raw(), 32);
+    assert_eq!(map.passport.birth_tick, Some(original_birth));
+    assert_eq!(map.passport.birth_depth, Some(original_depth));
+    assert_eq!(map.passport.origin, LineageOriginKindV1::Founder);
+    assert!(
+        map.focus_events
+            .iter()
+            .any(|event| event.kind == LineageEventKindV1::ProgramReplacement)
+    );
+    assert!(
+        map.focus_events
+            .iter()
+            .all(|event| event.kind != LineageEventKindV1::Birth)
+    );
+}
+
+#[test]
+fn lineage_journal_program_change_reports_instruction_only_same_promoter() {
+    let left_asm =
+        "GENE Breathe PRIORITY 20 WHEN LIGHT < 0.1 OR ENERGY >= 2400\n    CONVERT R0, 1, 0\nEND\n";
+    let right_asm =
+        "GENE Breathe PRIORITY 20 WHEN LIGHT < 0.1 OR ENERGY >= 2400\n    CMP R15, R6\nEND\n";
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), left_asm).unwrap();
+    let founder = sim.cells().iter().next().unwrap().id;
+    let founder_genome = sim.cells().get(founder).unwrap().genome;
+    let child = lineage_force_divide(&mut sim, founder);
+    let mutated = lineage_override_birth_genome(
+        &mut sim,
+        child,
+        founder,
+        founder_genome,
+        right_asm,
+        LineageMutationKind::Substitution,
+    );
+    let parent_ref = lineage_ref(&sim, founder_genome);
+    let child_ref = lineage_ref(&sim, mutated);
+    let mut harness = Harness::from_sim(sim);
+    let journal = lineage_journal(&mut harness, child.raw(), 64);
+    let mutation = journal
+        .events
+        .iter()
+        .find(|event| {
+            event.kind == LineageEventKindV1::Mutation
+                && event.genome_before.as_ref() == Some(&parent_ref)
+                && event.genome_after.as_ref() == Some(&child_ref)
+        })
+        .expect("confirmed mutation event");
+    let change = mutation.change.as_ref().expect("program change");
+    assert_eq!(change.kind, LineageProgramChangeKindV1::InstructionChanged);
+    assert_eq!(change.instruction_changes, 1);
+    assert_eq!(change.promoter_changes, 0);
+    assert_eq!(change.energy_threshold_before_q16_16, None);
+    assert_eq!(change.energy_threshold_after_q16_16, None);
+}
+
+#[test]
+fn lineage_compare_context_provenance_is_confirmed_only_from_index() {
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let founder = sim.cells().iter().next().unwrap().id;
+    let founder_genome = sim.cells().get(founder).unwrap().genome;
+    let child = lineage_force_divide(&mut sim, founder);
+    let mutated = lineage_override_birth_genome(
+        &mut sim,
+        child,
+        founder,
+        founder_genome,
+        "GENE Changed\n    LOAD R0, #11\n    HALT\nEND\n",
+        LineageMutationKind::Regulatory,
+    );
+    let parent_ref = lineage_ref(&sim, founder_genome);
+    let child_ref = lineage_ref(&sim, mutated);
+    let mut harness = Harness::from_sim(sim);
+    let confirmed = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::CompareGenomes(Box::new(CompareLineageGenomesQueryV1 {
+            snapshot: snap,
+            left: parent_ref.clone(),
+            right: child_ref.clone(),
+            context: Some(LineageCompareContextV1 {
+                cell_id: child.raw(),
+                parent_cell_id: Some(founder.raw()),
+            }),
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        }))
+    }) {
+        SimV2QueryResultV1::GenomeComparison(view) => *view,
+        other => panic!("expected comparison, got {other:?}"),
+    };
+    assert!(confirmed.provenance.confirmed);
+    assert!(confirmed.provenance.event_id.is_some());
+    assert_eq!(
+        confirmed.provenance.event_kind,
+        Some(LineageEventKindV1::Mutation)
+    );
+    assert_eq!(
+        confirmed.alignment,
+        LineageAlignmentBasisV1::AssumedByPosition
+    );
+    assert_eq!(confirmed.summary.genes_modified, 1);
+    let swapped = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::CompareGenomes(Box::new(CompareLineageGenomesQueryV1 {
+            snapshot: snap,
+            left: child_ref,
+            right: parent_ref,
+            context: Some(LineageCompareContextV1 {
+                cell_id: child.raw(),
+                parent_cell_id: Some(founder.raw()),
+            }),
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        }))
+    }) {
+        SimV2QueryResultV1::GenomeComparison(view) => *view,
+        other => panic!("expected comparison, got {other:?}"),
+    };
+    assert!(
+        !swapped.provenance.confirmed,
+        "swapped sides are not the birth event"
+    );
+    assert_eq!(swapped.provenance.event_id, None);
+}
+
+#[test]
+fn lineage_map_expand_loads_selected_node_children_and_relations() {
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let founder = sim.cells().iter().next().unwrap().id;
+    let branch = lineage_force_divide(&mut sim, founder);
+    let grandchild = lineage_force_divide(&mut sim, branch);
+    let mut harness = Harness::from_sim(sim);
+    let initial = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetLineageMap(Box::new(GetLineageMapQueryV1 {
+            snapshot: snap,
+            cell_id: founder.raw(),
+            expand_cell_id: None,
+            max_depth: 1,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        }))
+    }) {
+        SimV2QueryResultV1::LineageMap(view) => *view,
+        other => panic!("expected map, got {other:?}"),
+    };
+    assert_eq!(initial.nodes.len(), 2);
+    assert!(
+        initial
+            .completeness
+            .notices
+            .iter()
+            .any(|notice| notice.reason == LineageUnavailableReasonV1::WorkLimitReached)
+    );
+    assert!(
+        !initial
+            .passport
+            .gaps
+            .contains(&LineageUnavailableReasonV1::WorkLimitReached)
+    );
+    let view = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetLineageMap(Box::new(GetLineageMapQueryV1 {
+            snapshot: snap,
+            cell_id: founder.raw(),
+            expand_cell_id: Some(branch.raw()),
+            max_depth: 1,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        }))
+    }) {
+        SimV2QueryResultV1::LineageMap(view) => *view,
+        other => panic!("expected map, got {other:?}"),
+    };
+    assert_eq!(view.focus_cell_id, founder.raw());
+    assert_eq!(view.expanded_cell_id, branch.raw());
+    assert!(
+        view.nodes
+            .iter()
+            .any(|node| node.cell_id == grandchild.raw())
+    );
+    assert!(
+        view.relations
+            .iter()
+            .any(|relation| relation.from_cell_id == Some(branch.raw())
+                && relation.to_cell_id == grandchild.raw())
+    );
+    assert!(
+        !view
+            .completeness
+            .notices
+            .iter()
+            .any(|notice| notice.reason == LineageUnavailableReasonV1::WorkLimitReached)
+    );
+    assert!(
+        !view
+            .passport
+            .gaps
+            .contains(&LineageUnavailableReasonV1::WorkLimitReached)
+    );
+    let missing = harness.build_request(SimV2QueryPayloadV1::GetLineageMap(Box::new(
+        GetLineageMapQueryV1 {
+            snapshot: harness.snapshot(),
+            cell_id: founder.raw(),
+            expand_cell_id: Some(9999),
+            max_depth: 1,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        },
+    )));
+    expect_rejected(harness.send_request(missing), SimErrorCode::NotFound);
+}
+
+#[test]
+fn lineage_archive_eviction_and_short_life_are_honest() {
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let founder = sim.cells().iter().next().unwrap().id;
+    let short = sim
+        .spawn_cell_at(
+            sim.cells().get(founder).unwrap().genome,
+            Vec2::new(Fx::from_int(3), Fx::from_int(3)),
+        )
+        .unwrap();
+    let child = lineage_force_divide(&mut sim, founder);
+    sim.set_career_retention(0).unwrap();
+    sim.kill_cell(short, DeathCause::UserCommand).unwrap();
+    sim.kill_cell(founder, DeathCause::UserCommand).unwrap();
+    sim.step().unwrap();
+    // With capacity zero, the dead founder career is evicted while the child
+    // remains alive and still carries the parent id from its own biography.
+    assert_eq!(sim.career(founder), None);
+    assert!(sim.careers_evicted() >= 1);
+    let mut harness = Harness::from_sim(sim);
+    let map = lineage_map(&mut harness, child.raw(), 64);
+    assert_eq!(map.passport.origin, LineageOriginKindV1::Unknown);
+    assert!(!map.passport.origin_confirmed);
+    assert_eq!(map.passport.parent_cell_id, Some(founder.raw()));
+    assert!(
+        map.passport
+            .gaps
+            .contains(&LineageUnavailableReasonV1::MissingParentRecord)
+    );
+    assert!(
+        map.passport
+            .gaps
+            .contains(&LineageUnavailableReasonV1::ArchiveEvicted)
+    );
+    assert!(!map.completeness.complete);
+    assert!(
+        map.completeness
+            .notices
+            .iter()
+            .any(|n| n.reason == LineageUnavailableReasonV1::ArchiveEvicted)
+    );
+    assert_eq!(
+        map.completeness.reliable_from_tick, None,
+        "evicted archive has no known honest reliability boundary"
+    );
+    assert!(
+        map.relations.is_empty(),
+        "missing parent record must not invent a birth edge"
+    );
+    assert!(
+        map.nodes
+            .iter()
+            .all(|node| node.cell_id != founder.raw() || !node.details_available)
+    );
+    assert!(!map.family.complete);
+    // Missing focus is a typed NotFound error, not an empty invented family.
+    let missing_request = harness.build_request(SimV2QueryPayloadV1::GetLineageMap(Box::new(
+        lineage_map_query(harness.snapshot(), 99_999, 64),
+    )));
+    expect_rejected(
+        harness.send_request(missing_request),
+        SimErrorCode::NotFound,
+    );
+    let journal_missing = harness.build_request(SimV2QueryPayloadV1::GetLineageJournal(Box::new(
+        GetLineageJournalQueryV1 {
+            snapshot: harness.snapshot(),
+            focus_cell_id: 99_999,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        },
+    )));
+    expect_rejected(
+        harness.send_request(journal_missing),
+        SimErrorCode::NotFound,
+    );
+
+    // A cell that lived and died entirely before host observation has no
+    // invented zero sample.
+    let mut short_sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let founder_id = short_sim.cells().iter().next().unwrap().id;
+    let genome_id = short_sim.cells().get(founder_id).unwrap().genome;
+    let short_id = short_sim
+        .spawn_cell_at(genome_id, Vec2::new(Fx::from_int(3), Fx::from_int(3)))
+        .unwrap();
+    short_sim
+        .kill_cell(short_id, DeathCause::UserCommand)
+        .unwrap();
+    let mut short_harness = Harness::from_sim(short_sim);
+    let short_map = lineage_map(&mut short_harness, short_id.raw(), 32);
+    assert!(short_map.energy.samples.is_empty());
+    assert!(short_map.energy.observed_from_tick.is_none());
+    assert!(short_map.passport.energy_q16_16.is_none());
+    assert!(short_map.energy.gaps.iter().any(|gap| matches!(
+        gap,
+        LineageUnavailableReasonV1::NoEnergySeries
+            | LineageUnavailableReasonV1::MissingEnergyHistory
+    )));
+}
+
+#[test]
+fn lineage_restore_new_and_old_snapshots_continue_without_mixing() {
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let founder = sim.cells().iter().next().unwrap().id;
+    let child = lineage_force_divide(&mut sim, founder);
+    sim.step().unwrap();
+    let saved_career = sim.career_snapshot();
+    let restored_snapshot = sim.to_snapshot_v2(crate::host::HOST_WORLD_ID).unwrap();
+    let restored = Simulation::from_snapshot_v2(&restored_snapshot).unwrap();
+    assert_eq!(restored.career_snapshot(), saved_career);
+    let restored_tick = restored.tick().get();
+    let mut harness = Harness::from_sim(restored);
+    let map = lineage_map(&mut harness, child.raw(), 64);
+    assert_eq!(
+        map.passport.birth_tick,
+        sim.career(child).map(|r| r.birth_tick)
+    );
+    assert_eq!(map.passport.parent_cell_id, Some(founder.raw()));
+    assert_eq!(map.passport.origin, LineageOriginKindV1::Division);
+    assert!(map.passport.origin_confirmed);
+    assert_eq!(
+        map.passport.counters,
+        sim.career(child).unwrap().counts,
+        "saved biography counters continue exactly"
+    );
+    assert_eq!(map.energy.samples.len(), 1);
+    assert_eq!(map.energy.samples[0].segment, 0);
+    assert_eq!(map.energy.observed_from_tick, Some(restored_tick));
+    assert!(
+        map.energy
+            .gaps
+            .contains(&LineageUnavailableReasonV1::ObservationStartedLater)
+    );
+    assert!(
+        map.completeness
+            .notices
+            .iter()
+            .any(|n| n.reason == LineageUnavailableReasonV1::ObservationStartedLater)
+    );
+    // New lifecycle events continue after restore with a real measurement interval.
+    harness.step(60);
+    let continued = lineage_map(&mut harness, child.raw(), 64);
+    assert!(continued.energy.samples.len() >= 2);
+    assert!(
+        continued
+            .energy
+            .samples
+            .windows(2)
+            .all(|w| w[0].segment <= w[1].segment)
+    );
+
+    // Old snapshot without the career extension: rebuilt live careers start
+    // later and unknown parentage is never promoted to Founder.
+    let mut old_sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let old_founder = old_sim.cells().iter().next().unwrap().id;
+    let old_child = lineage_force_divide(&mut old_sim, old_founder);
+    old_sim.step().unwrap();
+    let old_tick = old_sim.tick().get();
+    let mut old_snapshot = old_sim.to_snapshot_v2(crate::host::HOST_WORLD_ID).unwrap();
+    old_snapshot.scheduler.careers = None;
+    let old_restored = Simulation::from_snapshot_v2(&old_snapshot).unwrap();
+    assert!(old_restored.career(old_child).unwrap().partial());
+    let mut old_harness = Harness::from_sim(old_restored);
+    let old_map = lineage_map(&mut old_harness, old_child.raw(), 64);
+    assert_eq!(old_map.passport.origin, LineageOriginKindV1::Unknown);
+    assert!(!old_map.passport.origin_confirmed);
+    assert_ne!(old_map.passport.origin, LineageOriginKindV1::Founder);
+    assert!(
+        old_map
+            .passport
+            .gaps
+            .contains(&LineageUnavailableReasonV1::ObservationStartedLater)
+    );
+    assert!(
+        old_map
+            .completeness
+            .reliable_from_tick
+            .is_some_and(|tick| tick >= old_tick)
+    );
+    assert!(!old_map.completeness.complete);
+    let old_journal = lineage_journal(&mut old_harness, old_child.raw(), 64);
+    assert!(!old_journal.completeness.complete);
+}
+
+#[test]
+fn lineage_hgt_in_life_no_birth_and_donor_cell_resolution() {
+    // Real HGT action path: STEAL performs EXCHANGE + INTEGRATE on the donor.
+    let setup = build_populated_world(populated_config());
+    let steal_cell = setup.steal_cell;
+    let donor_cell = setup.donor_cell;
+    let mut harness = Harness::from_sim(setup.sim);
+    harness.step(60);
+    let map = lineage_map(&mut harness, steal_cell.raw(), 128);
+    assert_eq!(map.passport.origin, LineageOriginKindV1::Founder);
+    assert_eq!(map.passport.birth_tick, Some(0));
+    assert_eq!(map.passport.birth_depth, Some(0));
+    assert_eq!(map.passport.parent_cell_id, None);
+    let transfer_event = map
+        .focus_events
+        .iter()
+        .find(|event| event.kind == LineageEventKindV1::HorizontalTransfer)
+        .expect("HGT event on focus");
+    assert_eq!(transfer_event.cell_id, steal_cell.raw());
+    assert_eq!(transfer_event.related_cell_id, Some(donor_cell.raw()));
+    assert!(transfer_event.genome_before.is_some());
+    assert!(transfer_event.genome_after.is_some());
+    assert_ne!(transfer_event.genome_before, transfer_event.genome_after);
+    assert!(transfer_event.change.is_some());
+    let transfer_relation = map
+        .relations
+        .iter()
+        .find(|relation| relation.kind == LineageRelationKindV1::HorizontalTransfer)
+        .expect("HGT relation");
+    assert_eq!(transfer_relation.from_cell_id, Some(donor_cell.raw()));
+    assert_eq!(transfer_relation.to_cell_id, steal_cell.raw());
+    assert_eq!(transfer_relation.tick, Some(transfer_event.tick));
+    assert!(
+        map.nodes
+            .iter()
+            .all(|node| node.cell_id != steal_cell.raw() || node.birth_depth == Some(0))
+    );
+}
+
+#[test]
+fn lineage_crossover_keeps_birth_and_separate_source_and_aba_replacement() {
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let founder = sim.cells().iter().next().unwrap().id;
+    let founder_genome = sim.cells().get(founder).unwrap().genome;
+    let donor_genome = lineage_intern(&mut sim, "GENE Donor\n    HALT\nEND\n");
+    sim.spawn_cell_at(donor_genome, Vec2::new(Fx::from_int(4), Fx::from_int(4)))
+        .unwrap();
+    let child = lineage_force_divide(&mut sim, founder);
+    let child_genome_asm = "GENE Mix\n    LOAD R0, #7\n    HALT\nEND\n";
+    let child_genome = lineage_intern(&mut sim, child_genome_asm);
+    let child_birth_tick = sim.career(child).unwrap().birth_tick;
+    let lineage_id = sim.career(child).unwrap().lineage_id;
+    let digest = sim.genomes.get_digest(child_genome);
+    sim.lineage
+        .add_mutation(
+            child_genome,
+            &[founder_genome, donor_genome],
+            LineageMutationKind::Crossover,
+            Tick(child_birth_tick),
+            child,
+            vitagene_lineage::LineageId(lineage_id),
+            digest,
+        )
+        .unwrap();
+    sim.cells.get_mut(child).unwrap().genome = child_genome;
+    sim.observe_genome(child, child_genome);
+
+    // A -> B -> A on one living cell: two replacement events, no new births
+    // and unchanged birth depth.
+    let founder_ref = lineage_ref(&sim, founder_genome);
+    let alt_asm = "GENE Alt\n    LOAD R0, #9\n    HALT\nEND\n";
+    let alt_genome = lineage_intern(&mut sim, alt_asm);
+    let alt_ref = lineage_ref(&sim, alt_genome);
+    let tick_ab = sim.tick.get() + 1;
+    let lineage_id_founder = sim.career(founder).unwrap().lineage_id;
+    let digest_alt = sim.genomes.get_digest(alt_genome);
+    sim.lineage
+        .add_user_injection(
+            alt_genome,
+            Tick(tick_ab),
+            founder,
+            vitagene_lineage::LineageId(lineage_id_founder),
+            digest_alt,
+        )
+        .unwrap();
+    sim.cells.get_mut(founder).unwrap().genome = alt_genome;
+    sim.observe_genome(founder, alt_genome);
+    let tick_ba = tick_ab + 1;
+    let digest_original = sim.genomes.get_digest(founder_genome);
+    sim.lineage
+        .add_user_injection(
+            founder_genome,
+            Tick(tick_ba),
+            founder,
+            vitagene_lineage::LineageId(lineage_id_founder),
+            digest_original,
+        )
+        .unwrap();
+    sim.cells.get_mut(founder).unwrap().genome = founder_genome;
+    sim.observe_genome(founder, founder_genome);
+
+    let mut harness = Harness::from_sim(sim);
+    let crossover_map = lineage_map(&mut harness, child.raw(), 64);
+    assert_eq!(crossover_map.passport.origin, LineageOriginKindV1::Division);
+    assert_eq!(crossover_map.passport.birth_depth, Some(1));
+    let kinds: Vec<_> = crossover_map.relations.iter().map(|r| r.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            LineageRelationKindV1::Birth,
+            LineageRelationKindV1::CrossoverSource
+        ]
+    );
+    assert!(
+        crossover_map
+            .focus_events
+            .iter()
+            .any(|e| e.kind == LineageEventKindV1::Crossover)
+    );
+    let aba_map = lineage_map(&mut harness, founder.raw(), 64);
+    assert_eq!(aba_map.passport.birth_tick, Some(0));
+    assert_eq!(aba_map.passport.birth_depth, Some(0));
+    assert_eq!(aba_map.passport.origin, LineageOriginKindV1::Founder);
+    assert_eq!(aba_map.passport.genome, Some(founder_ref.clone()));
+    assert_eq!(aba_map.passport.birth_genome, Some(founder_ref.clone()));
+    let replacements: Vec<_> = aba_map
+        .focus_events
+        .iter()
+        .filter(|event| event.kind == LineageEventKindV1::ProgramReplacement)
+        .collect();
+    assert_eq!(replacements.len(), 2);
+    // The first replacement changes founder -> alt and the second alt -> founder.
+    assert_eq!(replacements[0].tick, tick_ab);
+    assert_eq!(replacements[0].genome_after, Some(alt_ref.clone()));
+    assert_eq!(replacements[1].genome_before, Some(alt_ref));
+    assert_eq!(replacements[1].genome_after, Some(founder_ref.clone()));
+    assert!(
+        aba_map
+            .focus_events
+            .iter()
+            .all(|e| e.kind != LineageEventKindV1::Birth)
+    );
+}
+
+#[test]
+fn lineage_map_journal_pagination_cursors_and_scope_errors() {
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let founder = sim.cells().iter().next().unwrap().id;
+    let mut ids = vec![founder];
+    for _ in 0..3 {
+        let child = lineage_force_divide(&mut sim, founder);
+        ids.push(child);
+    }
+    let mut harness = Harness::from_sim(sim);
+    let full_map = lineage_map(&mut harness, founder.raw(), 128);
+    assert!(full_map.nodes.len() > 3);
+    // Anchors are returned on the first page only; every page carries only
+    // new nodes, so a multi-page read never repeats or loses a cell.
+    let mut seen_nodes = BTreeSet::new();
+    let mut cursor = None;
+    let mut pages = 0;
+    loop {
+        pages += 1;
+        assert!(pages < 20);
+        let query = GetLineageMapQueryV1 {
+            snapshot: harness.snapshot(),
+            cell_id: founder.raw(),
+            expand_cell_id: None,
+            max_depth: 4,
+            page: PageRequestV1 { limit: 3, cursor },
+        };
+        let reply = harness.send(SimV2QueryPayloadV1::GetLineageMap(Box::new(query)));
+        let view = match expect_completed(reply) {
+            SimV2QueryResultV1::LineageMap(view) => *view,
+            other => panic!("expected map, got {other:?}"),
+        };
+        if pages == 1 {
+            assert!(view.nodes.iter().any(|n| n.cell_id == founder.raw()));
+        } else {
+            assert!(view.nodes.iter().all(|n| n.cell_id != founder.raw()));
+        }
+        for node in &view.nodes {
+            assert!(
+                seen_nodes.insert(node.cell_id),
+                "duplicate map node {}",
+                node.cell_id
+            );
+        }
+        cursor = view.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(seen_nodes.len(), full_map.nodes.len());
+
+    // Map cursor binds focus, depth, page limit and snapshot.
+    let map_first = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetLineageMap(Box::new(GetLineageMapQueryV1 {
+            snapshot: snap,
+            cell_id: founder.raw(),
+            expand_cell_id: None,
+            max_depth: 4,
+            page: PageRequestV1 {
+                limit: 3,
+                cursor: None,
+            },
+        }))
+    }) {
+        SimV2QueryResultV1::LineageMap(view) => *view,
+        other => panic!("expected map, got {other:?}"),
+    };
+    let map_cursor = map_first.next_cursor.expect("map cursor");
+    let wrong_depth = GetLineageMapQueryV1 {
+        snapshot: harness.snapshot(),
+        cell_id: founder.raw(),
+        expand_cell_id: None,
+        max_depth: 2,
+        page: PageRequestV1 {
+            limit: 3,
+            cursor: Some(map_cursor.clone()),
+        },
+    };
+    expect_rejected(
+        harness.send(SimV2QueryPayloadV1::GetLineageMap(Box::new(wrong_depth))),
+        SimErrorCode::InvalidPayload,
+    );
+    let old_map_snapshot = harness.snapshot();
+    harness.step(1);
+    let stale_map = GetLineageMapQueryV1 {
+        snapshot: old_map_snapshot.clone(),
+        cell_id: founder.raw(),
+        expand_cell_id: None,
+        max_depth: 4,
+        page: PageRequestV1 {
+            limit: 3,
+            cursor: Some(map_cursor.clone()),
+        },
+    };
+    expect_rejected(
+        harness.send(SimV2QueryPayloadV1::GetLineageMap(Box::new(stale_map))),
+        SimErrorCode::StaleSnapshot,
+    );
+    // Latest/visual-follow reads never advance lineage queries across ticks.
+    let latest_request = harness.build_request(SimV2QueryPayloadV1::GetLineageMap(Box::new(
+        GetLineageMapQueryV1 {
+            snapshot: old_map_snapshot,
+            cell_id: founder.raw(),
+            expand_cell_id: None,
+            max_depth: 4,
+            page: PageRequestV1 {
+                limit: 3,
+                cursor: None,
+            },
+        },
+    )));
+    let latest_reply = harness
+        .host
+        .request_v2_query_latest(latest_request)
+        .expect("reply");
+    expect_rejected(latest_reply, SimErrorCode::StaleSnapshot);
+    // Reset Harness revision/tick after the step for the remaining queries:
+    let snapshot = harness.snapshot();
+    let _ = snapshot;
+
+    // Journal pagination: events never repeat or disappear across pages.
+    let full_journal = lineage_journal(&mut harness, founder.raw(), 1024);
+    assert!(full_journal.events.len() > 2);
+    let mut seen_events = Vec::new();
+    let mut journal_cursor = None;
+    loop {
+        let query = GetLineageJournalQueryV1 {
+            snapshot: harness.snapshot(),
+            focus_cell_id: founder.raw(),
+            page: PageRequestV1 {
+                limit: 2,
+                cursor: journal_cursor.clone(),
+            },
+        };
+        let reply = harness.send(SimV2QueryPayloadV1::GetLineageJournal(Box::new(query)));
+        let view = match expect_completed(reply) {
+            SimV2QueryResultV1::LineageJournal(view) => *view,
+            other => panic!("expected journal, got {other:?}"),
+        };
+        for event in &view.events {
+            seen_events.push(event.event_id);
+        }
+        journal_cursor = view.next_cursor.clone();
+        if journal_cursor.is_none() {
+            break;
+        }
+        // Tampering the cursor parameters or limit is rejected.
+        if seen_events.len() == 2 {
+            let wrong_limit = GetLineageJournalQueryV1 {
+                snapshot: harness.snapshot(),
+                focus_cell_id: founder.raw(),
+                page: PageRequestV1 {
+                    limit: 3,
+                    cursor: journal_cursor.clone(),
+                },
+            };
+            expect_rejected(
+                harness.send(SimV2QueryPayloadV1::GetLineageJournal(Box::new(
+                    wrong_limit,
+                ))),
+                SimErrorCode::InvalidPayload,
+            );
+            let wrong_focus = GetLineageJournalQueryV1 {
+                snapshot: harness.snapshot(),
+                focus_cell_id: ids[1].raw(),
+                page: PageRequestV1 {
+                    limit: 2,
+                    cursor: journal_cursor.clone(),
+                },
+            };
+            expect_rejected(
+                harness.send(SimV2QueryPayloadV1::GetLineageJournal(Box::new(
+                    wrong_focus,
+                ))),
+                SimErrorCode::InvalidPayload,
+            );
+        }
+    }
+    assert_eq!(
+        seen_events,
+        full_journal
+            .events
+            .iter()
+            .map(|e| e.event_id)
+            .collect::<Vec<_>>()
+    );
+
+    // Wrong branch/epoch and stale snapshot cursors are typed rejections.
+    let first_page = {
+        let query = GetLineageJournalQueryV1 {
+            snapshot: harness.snapshot(),
+            focus_cell_id: founder.raw(),
+            page: PageRequestV1 {
+                limit: 2,
+                cursor: None,
+            },
+        };
+        match expect_completed(
+            harness.send(SimV2QueryPayloadV1::GetLineageJournal(Box::new(query))),
+        ) {
+            SimV2QueryResultV1::LineageJournal(view) => *view,
+            other => panic!("expected journal, got {other:?}"),
+        }
+    };
+    let cursor = first_page.next_cursor.expect("journal cursor");
+    let old_snapshot = harness.snapshot();
+    harness.step(1);
+    let stale = GetLineageJournalQueryV1 {
+        snapshot: old_snapshot,
+        focus_cell_id: founder.raw(),
+        page: PageRequestV1 {
+            limit: 2,
+            cursor: Some(cursor.clone()),
+        },
+    };
+    expect_rejected(
+        harness.send(SimV2QueryPayloadV1::GetLineageJournal(Box::new(stale))),
+        SimErrorCode::StaleSnapshot,
+    );
+    let foreign_branch = BranchId::from_bytes(*b"another-branch01");
+    let mut foreign_snapshot = harness.snapshot();
+    foreign_snapshot.branch_id = foreign_branch;
+    let wrong_branch_request = harness.build_request(SimV2QueryPayloadV1::GetLineageJournal(
+        Box::new(GetLineageJournalQueryV1 {
+            snapshot: foreign_snapshot,
+            focus_cell_id: founder.raw(),
+            page: PageRequestV1 {
+                limit: 2,
+                cursor: Some(cursor),
+            },
+        }),
+    ));
+    let mut wrong_branch_request = wrong_branch_request;
+    wrong_branch_request.branch_id = foreign_branch;
+    expect_rejected(
+        harness.send_request(wrong_branch_request),
+        SimErrorCode::StaleEpoch,
+    );
+}
+
+#[test]
+fn lineage_head_resolves_current_snapshot_and_keeps_strict_reads() {
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let founder = sim.cells().iter().next().unwrap().id;
+    let child = lineage_force_divide(&mut sim, founder);
+    let _grandchild = lineage_force_divide(&mut sim, child);
+    let mut harness = Harness::from_sim(sim);
+    let old = harness.snapshot();
+    let first = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetLineageMap(Box::new(GetLineageMapQueryV1 {
+            snapshot: snap,
+            cell_id: founder.raw(),
+            expand_cell_id: None,
+            max_depth: 4,
+            page: PageRequestV1 {
+                limit: 2,
+                cursor: None,
+            },
+        }))
+    }) {
+        SimV2QueryResultV1::LineageMap(view) => *view,
+        other => panic!("expected map, got {other:?}"),
+    };
+    let old_cursor = first.next_cursor.clone().expect("map cursor");
+    harness.step(1);
+    let current = harness.snapshot();
+    assert!(current.tick > old.tick && current.revision > old.revision);
+    let hash = harness.host.state_hash().expect("hash");
+    let summary = harness.v1_summary();
+    assert_eq!(summary.state, SimState::Paused);
+
+    // Head accepts the stale frame tick/revision and resolves the current
+    // committed snapshot, replying with the current envelope revision.
+    let mut stale_head = harness.build_request(SimV2QueryPayloadV1::GetLineageHead(Box::new(
+        GetLineageHeadQueryV1 {
+            snapshot: old.clone(),
+        },
+    )));
+    stale_head.revision = old.revision;
+    let reply = harness.send_request(stale_head.clone());
+    assert_eq!(reply.status, SimStatus::Completed, "{reply:?}");
+    assert_eq!(reply.revision, current.revision);
+    assert_eq!(reply.world_epoch, current.world_epoch);
+    assert_eq!(reply.branch_id, current.branch_id);
+    let head = match expect_completed(reply) {
+        SimV2QueryResultV1::LineageHead(view) => *view,
+        other => panic!("expected head, got {other:?}"),
+    };
+    assert_eq!(head.snapshot, current);
+
+    // The returned snapshot is a real committed snapshot usable by map reads.
+    let map_reply = harness.send(SimV2QueryPayloadV1::GetLineageMap(Box::new(
+        GetLineageMapQueryV1 {
+            snapshot: head.snapshot.clone(),
+            cell_id: founder.raw(),
+            expand_cell_id: None,
+            max_depth: 4,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        },
+    )));
+    let map = match expect_completed(map_reply) {
+        SimV2QueryResultV1::LineageMap(view) => *view,
+        other => panic!("expected map, got {other:?}"),
+    };
+    assert_eq!(map.snapshot, current);
+    assert!(map.nodes.iter().any(|node| node.cell_id == founder.raw()));
+
+    // Latest-dispatch head also resolves the current head without mutation.
+    let latest_head_request = harness.build_request(SimV2QueryPayloadV1::GetLineageHead(Box::new(
+        GetLineageHeadQueryV1 {
+            snapshot: old.clone(),
+        },
+    )));
+    let latest_reply = harness
+        .host
+        .request_v2_query_latest(latest_head_request)
+        .expect("reply");
+    let latest_head = match expect_completed(latest_reply) {
+        SimV2QueryResultV1::LineageHead(view) => *view,
+        other => panic!("expected head, got {other:?}"),
+    };
+    assert_eq!(latest_head.snapshot, current);
+
+    // Strict snapshot checks remain for every other lineage query, including
+    // through the latest/visual dispatch path.
+    let old_map = harness.build_request(SimV2QueryPayloadV1::GetLineageMap(Box::new(
+        GetLineageMapQueryV1 {
+            snapshot: old.clone(),
+            cell_id: founder.raw(),
+            expand_cell_id: None,
+            max_depth: 4,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        },
+    )));
+    expect_rejected(harness.send_request(old_map), SimErrorCode::StaleSnapshot);
+    let latest_old_map = harness.build_request(SimV2QueryPayloadV1::GetLineageMap(Box::new(
+        GetLineageMapQueryV1 {
+            snapshot: old.clone(),
+            cell_id: founder.raw(),
+            expand_cell_id: None,
+            max_depth: 4,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        },
+    )));
+    expect_rejected(
+        harness
+            .host
+            .request_v2_query_latest(latest_old_map)
+            .expect("reply"),
+        SimErrorCode::StaleSnapshot,
+    );
+    let old_journal = harness.build_request(SimV2QueryPayloadV1::GetLineageJournal(Box::new(
+        GetLineageJournalQueryV1 {
+            snapshot: old.clone(),
+            focus_cell_id: founder.raw(),
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        },
+    )));
+    expect_rejected(
+        harness.send_request(old_journal),
+        SimErrorCode::StaleSnapshot,
+    );
+    let old_page = harness.build_request(SimV2QueryPayloadV1::GetLineageJournal(Box::new(
+        GetLineageJournalQueryV1 {
+            snapshot: old.clone(),
+            focus_cell_id: founder.raw(),
+            page: PageRequestV1 {
+                limit: 2,
+                cursor: Some(old_cursor.clone()),
+            },
+        },
+    )));
+    expect_rejected(harness.send_request(old_page), SimErrorCode::StaleSnapshot);
+    // An old cursor cannot be spliced into the new snapshot either.
+    let old_cursor_new_snapshot = harness.build_request(SimV2QueryPayloadV1::GetLineageMap(
+        Box::new(GetLineageMapQueryV1 {
+            snapshot: current.clone(),
+            cell_id: founder.raw(),
+            expand_cell_id: None,
+            max_depth: 4,
+            page: PageRequestV1 {
+                limit: 2,
+                cursor: Some(old_cursor),
+            },
+        }),
+    ));
+    expect_rejected(
+        harness.send_request(old_cursor_new_snapshot),
+        SimErrorCode::StaleSnapshot,
+    );
+    let genome = map.passport.genome.clone().expect("genome");
+    let old_compare = harness.build_request(SimV2QueryPayloadV1::CompareGenomes(Box::new(
+        CompareLineageGenomesQueryV1 {
+            snapshot: old.clone(),
+            left: genome.clone(),
+            right: genome.clone(),
+            context: None,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        },
+    )));
+    expect_rejected(
+        harness.send_request(old_compare),
+        SimErrorCode::StaleSnapshot,
+    );
+    let old_eval = harness.build_request(SimV2QueryPayloadV1::EvaluatePromoters(Box::new(
+        EvaluateLineagePromotersQueryV1 {
+            snapshot: old.clone(),
+            targets: vec![LineagePromoterTargetV1 {
+                cell_id: Some(founder.raw()),
+                genome: genome.clone(),
+                gene_index: 0,
+            }],
+            energy_q16_16: 41 * 65_536,
+        },
+    )));
+    expect_rejected(harness.send_request(old_eval), SimErrorCode::StaleSnapshot);
+    let old_relationship = harness.build_request(SimV2QueryPayloadV1::GetLineageRelationship(
+        Box::new(GetLineageRelationshipQueryV1 {
+            snapshot: old.clone(),
+            left_cell_id: founder.raw(),
+            right_cell_id: founder.raw(),
+        }),
+    ));
+    expect_rejected(
+        harness.send_request(old_relationship),
+        SimErrorCode::StaleSnapshot,
+    );
+
+    // Head validation: token rejected as invalid payload; wrong world/branch/
+    // epoch keep their usual typed errors.
+    let mut token_snapshot = current.clone();
+    token_snapshot.snapshot_token = Some(vec![1, 2, 3]);
+    let token_request = harness.build_request(SimV2QueryPayloadV1::GetLineageHead(Box::new(
+        GetLineageHeadQueryV1 {
+            snapshot: token_snapshot,
+        },
+    )));
+    expect_rejected(
+        harness.send_request(token_request),
+        SimErrorCode::InvalidPayload,
+    );
+    let foreign_branch = BranchId::from_bytes(*b"another-branch01");
+    let mut branch_snapshot = current.clone();
+    branch_snapshot.branch_id = foreign_branch;
+    let mut branch_request = harness.build_request(SimV2QueryPayloadV1::GetLineageHead(Box::new(
+        GetLineageHeadQueryV1 {
+            snapshot: branch_snapshot,
+        },
+    )));
+    branch_request.branch_id = foreign_branch;
+    expect_rejected(
+        harness.send_request(branch_request),
+        SimErrorCode::StaleEpoch,
+    );
+    let mut epoch_snapshot = current.clone();
+    epoch_snapshot.world_epoch = epoch_snapshot.world_epoch.saturating_add(1);
+    let mut epoch_request = harness.build_request(SimV2QueryPayloadV1::GetLineageHead(Box::new(
+        GetLineageHeadQueryV1 {
+            snapshot: epoch_snapshot,
+        },
+    )));
+    epoch_request.world_epoch = epoch_request.world_epoch.saturating_add(1);
+    expect_rejected(
+        harness.send_request(epoch_request),
+        SimErrorCode::StaleEpoch,
+    );
+    let mut world_request = harness.build_request(SimV2QueryPayloadV1::GetLineageHead(Box::new(
+        GetLineageHeadQueryV1 {
+            snapshot: current.clone(),
+        },
+    )));
+    world_request.world_id = WorldId::from_bytes([0xaa; 16]);
+    expect_rejected(harness.send_request(world_request), SimErrorCode::NotFound);
+
+    // A retry with the same request_id resolves the new head instead of
+    // replaying the old snapshot or failing with RequestIdConflict.
+    harness.step(1);
+    let next = harness.snapshot();
+    let hash_next = harness.host.state_hash().expect("hash");
+    let retry = harness.send_request(stale_head.clone());
+    let retried = match expect_completed(retry) {
+        SimV2QueryResultV1::LineageHead(view) => *view,
+        other => panic!("expected head, got {other:?}"),
+    };
+    assert_eq!(retried.snapshot, next);
+    let fresh_request = harness.build_request(SimV2QueryPayloadV1::GetLineageHead(Box::new(
+        GetLineageHeadQueryV1 {
+            snapshot: old.clone(),
+        },
+    )));
+    let fresh_reply = harness.send_request(fresh_request);
+    let fresh = match expect_completed(fresh_reply) {
+        SimV2QueryResultV1::LineageHead(view) => *view,
+        other => panic!("expected head, got {other:?}"),
+    };
+    assert_eq!(fresh.snapshot, next);
+    let mut collision = harness.build_request(SimV2QueryPayloadV1::GetLineageMap(Box::new(
+        GetLineageMapQueryV1 {
+            snapshot: next.clone(),
+            cell_id: founder.raw(),
+            expand_cell_id: None,
+            max_depth: 4,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        },
+    )));
+    collision.request_id = stale_head.request_id;
+    expect_rejected(
+        harness.send_request(collision),
+        SimErrorCode::RequestIdConflict,
+    );
+
+    // Head is read-only and returns the same snapshot on pause.
+    let paused = harness.v1_summary();
+    assert_eq!(paused.state, SimState::Paused);
+    assert_eq!(paused.snapshot, next);
+    let head_on_pause = match expect_completed(harness.send(SimV2QueryPayloadV1::GetLineageHead(
+        Box::new(GetLineageHeadQueryV1 { snapshot: old }),
+    ))) {
+        SimV2QueryResultV1::LineageHead(view) => *view,
+        other => panic!("expected head, got {other:?}"),
+    };
+    assert_eq!(head_on_pause.snapshot, next);
+    assert_eq!(harness.host.state_hash().unwrap(), hash_next);
+    assert_eq!(harness.tick, next.tick);
+    assert_eq!(harness.revision, next.revision);
+    let _ = hash;
+}
+
+#[test]
+fn lineage_head_tracks_restore_and_fork_epoch_changes() {
+    use vitagene_persistence::{CommitRequest, WorldRepository};
+    use vitagene_protocol::sim::{ForkCommandV1, RestoreCommandV1};
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = WorldRepository::open(dir.path()).unwrap();
+    let sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let checkpoint_id = repo
+        .commit_snapshot_v2(
+            &sim.to_snapshot_v2_complete(HOST_WORLD_ID).unwrap(),
+            CommitRequest::manual(HOST_BRANCH_ID, None, "lineage-head-epoch"),
+        )
+        .unwrap();
+    let host =
+        SimHost::spawn_with_repository(sim, HOST_WORLD_ID, HOST_BRANCH_ID, HOST_WORLD_EPOCH, repo)
+            .unwrap();
+    let mut harness = Harness {
+        host,
+        tick: 0,
+        revision: 0,
+        session: SESSION,
+        next_request_id: 1,
+    };
+    let initial = harness.snapshot();
+    let old_head = harness.build_request(SimV2QueryPayloadV1::GetLineageHead(Box::new(
+        GetLineageHeadQueryV1 {
+            snapshot: initial.clone(),
+        },
+    )));
+    let initial_head = match expect_completed(harness.send_request(old_head.clone())) {
+        SimV2QueryResultV1::LineageHead(view) => *view,
+        other => panic!("expected head, got {other:?}"),
+    };
+    assert_eq!(initial_head.snapshot, initial);
+
+    // Restore bumps world_epoch: the old generation is rejected and a new
+    // head resolves the restored epoch even with stale tick/revision.
+    let restored = harness.v1_command(SimCommandV1::Restore(RestoreCommandV1 { checkpoint_id }));
+    assert_eq!(restored.status, SimStatus::Completed, "{restored:?}");
+    let restored_snapshot = harness.snapshot();
+    assert_ne!(restored_snapshot.world_epoch, initial.world_epoch);
+    expect_rejected(
+        harness.send_request(old_head.clone()),
+        SimErrorCode::StaleEpoch,
+    );
+    let mut probe = restored_snapshot.clone();
+    probe.tick = 0;
+    probe.revision = 0;
+    let restored_head = match expect_completed(harness.send(SimV2QueryPayloadV1::GetLineageHead(
+        Box::new(GetLineageHeadQueryV1 { snapshot: probe }),
+    ))) {
+        SimV2QueryResultV1::LineageHead(view) => *view,
+        other => panic!("expected head, got {other:?}"),
+    };
+    assert_eq!(restored_head.snapshot, restored_snapshot);
+
+    // Fork switches branch and epoch: old branch/epoch stays stale while the
+    // new generation gets its own current head.
+    let forked = harness.v1_command(SimCommandV1::Fork(ForkCommandV1 {
+        checkpoint_id,
+        branch_name: "lineage-head-fork".to_owned(),
+    }));
+    assert_eq!(forked.status, SimStatus::Completed, "{forked:?}");
+    let fork_snapshot = harness.snapshot();
+    assert_ne!(fork_snapshot.branch_id, restored_snapshot.branch_id);
+    assert_ne!(fork_snapshot.world_epoch, restored_snapshot.world_epoch);
+    expect_rejected(harness.send_request(old_head), SimErrorCode::StaleEpoch);
+    let mut old_restored_head = harness.build_request(SimV2QueryPayloadV1::GetLineageHead(
+        Box::new(GetLineageHeadQueryV1 {
+            snapshot: restored_snapshot.clone(),
+        }),
+    ));
+    old_restored_head.branch_id = restored_snapshot.branch_id;
+    old_restored_head.world_epoch = restored_snapshot.world_epoch;
+    old_restored_head.revision = harness.revision;
+    expect_rejected(
+        harness.send_request(old_restored_head),
+        SimErrorCode::StaleEpoch,
+    );
+    let fork_head = match expect_completed(harness.send(SimV2QueryPayloadV1::GetLineageHead(
+        Box::new(GetLineageHeadQueryV1 {
+            snapshot: fork_snapshot.clone(),
+        }),
+    ))) {
+        SimV2QueryResultV1::LineageHead(view) => *view,
+        other => panic!("expected head, got {other:?}"),
+    };
+    assert_eq!(fork_head.snapshot, fork_snapshot);
+}
+
+#[test]
+fn lineage_completeness_keeps_boundary_independent_of_focus_birth_and_work_limit() {
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let founder = sim.cells().iter().next().unwrap().id;
+    let child = lineage_force_divide(&mut sim, founder);
+    let grandchild = lineage_force_divide(&mut sim, child);
+    sim.step().unwrap();
+    let host_start_tick = sim.tick().get();
+    assert!(host_start_tick > 0);
+    let mut harness = Harness::from_sim(sim);
+
+    // Focus on the youngest cell: its birth tick is much later than the
+    // family's early events, so it must not become the reliability boundary.
+    let map = lineage_map(&mut harness, grandchild.raw(), 64);
+    assert!(map.passport.birth_tick.is_some_and(|tick| tick > 0));
+    assert_eq!(
+        map.completeness.reliable_from_tick,
+        Some(host_start_tick),
+        "reliable boundary is the host observation start, not focus birth tick"
+    );
+    let journal = lineage_journal(&mut harness, grandchild.raw(), 64);
+    assert_eq!(
+        journal.completeness.reliable_from_tick,
+        Some(host_start_tick)
+    );
+    assert!(
+        journal.events.iter().any(|event| event.tick == 0),
+        "journal includes early family events from tick 0"
+    );
+
+    // Depth cutoff produces an explicit WorkLimitReached notice without
+    // shifting the history reliability boundary.
+    let shallow = match harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetLineageMap(Box::new(GetLineageMapQueryV1 {
+            snapshot: snap,
+            cell_id: founder.raw(),
+            expand_cell_id: None,
+            max_depth: 1,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        }))
+    }) {
+        SimV2QueryResultV1::LineageMap(view) => *view,
+        other => panic!("expected map, got {other:?}"),
+    };
+    assert!(!shallow.completeness.complete);
+    assert!(
+        shallow
+            .completeness
+            .notices
+            .iter()
+            .any(|notice| notice.reason == LineageUnavailableReasonV1::WorkLimitReached)
+    );
+    assert_eq!(
+        shallow.completeness.reliable_from_tick,
+        Some(host_start_tick)
+    );
+    assert!(
+        shallow
+            .completeness
+            .notices
+            .iter()
+            .any(|notice| notice.reason == LineageUnavailableReasonV1::ObservationStartedLater)
+    );
+}
+
+fn lineage_map(harness: &mut Harness, cell_id: u64, limit: u32) -> LineageMapViewV1 {
+    match harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetLineageMap(Box::new(lineage_map_query(snap, cell_id, limit)))
+    }) {
+        SimV2QueryResultV1::LineageMap(view) => *view,
+        other => panic!("expected lineage map, got {other:?}"),
+    }
+}
+
+fn lineage_journal(harness: &mut Harness, cell_id: u64, limit: u32) -> LineageJournalViewV1 {
+    match harness.complete(|snap| {
+        SimV2QueryPayloadV1::GetLineageJournal(Box::new(GetLineageJournalQueryV1 {
+            snapshot: snap,
+            focus_cell_id: cell_id,
+            page: PageRequestV1 {
+                limit,
+                cursor: None,
+            },
+        }))
+    }) {
+        SimV2QueryResultV1::LineageJournal(view) => *view,
+        other => panic!("expected lineage journal, got {other:?}"),
+    }
+}
+
+fn lineage_relationship(
+    harness: &mut Harness,
+    left_cell_id: u64,
+    right_cell_id: u64,
+) -> (LineageRelationshipViewV1, SimV2QueryReply) {
+    let request = harness.build_request(SimV2QueryPayloadV1::GetLineageRelationship(Box::new(
+        GetLineageRelationshipQueryV1 {
+            snapshot: harness.snapshot(),
+            left_cell_id,
+            right_cell_id,
+        },
+    )));
+    let reply = harness.send_request(request);
+    let view = match &reply.body {
+        SimV2QueryReplyBodyV1::Result(SimV2QueryResultV1::LineageRelationship(view)) => {
+            (**view).clone()
+        }
+        other => panic!("expected relationship result, got {other:?}"),
+    };
+    (view, reply)
+}
+
+#[test]
+fn lineage_founders_same_genome_are_independent_families() {
+    let sim = Simulation::from_asm(lineage_ready_config(2), LINEAGE_IDLE_ASM).unwrap();
+    assert_eq!(sim.cells().len(), 2);
+    let ids: Vec<CellId> = sim.cells().iter().map(|cell| cell.id).collect();
+    let mut harness = Harness::from_sim(sim);
+    let first = lineage_map(&mut harness, ids[0].raw(), 64);
+    let second = lineage_map(&mut harness, ids[1].raw(), 64);
+    assert_eq!(first.passport.origin, LineageOriginKindV1::Founder);
+    assert!(first.passport.origin_confirmed);
+    assert_eq!(second.passport.origin, LineageOriginKindV1::Founder);
+    assert!(second.passport.origin_confirmed);
+    assert_eq!(first.passport.genome, second.passport.genome);
+    assert_eq!(first.family.known_cells, 1);
+    assert_eq!(second.family.known_cells, 1);
+    assert!(!first.nodes.iter().any(|node| node.cell_id == ids[1].raw()));
+    let (relationship, reply) = lineage_relationship(&mut harness, ids[0].raw(), ids[1].raw());
+    expect_completed(reply);
+    assert_eq!(relationship.kind, LineageRelationshipKindV1::Unrelated);
+    assert!(relationship.complete);
+    assert!(relationship.common_ancestors.is_empty());
+}
+
+#[test]
+fn lineage_unchanged_division_energy_and_readonly_queries() {
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let founder = sim.cells().iter().next().unwrap().id;
+    {
+        let cell = sim.cells.get_mut(founder).unwrap();
+        cell.energy_raw = 2_400 * 256;
+        cell.b_raw = 16 * 65_536;
+        cell.m_raw = 8 * 65_536;
+        cell.lifecycle = vitagene_cell::LifecycleState::ReadyToDivide {
+            started_tick: Tick(0),
+            ready_tick: Tick(0),
+            expires_tick: Tick(100_000),
+            genome_len_instructions: 2,
+            duration_ticks: 1,
+            reserved_b_raw: 8 * 65_536,
+            reserved_m_raw: 4 * 65_536,
+        };
+    }
+    sim.divide_requests.insert(founder);
+    let mut harness = Harness::from_sim(sim);
+    let hash_before = harness.host.state_hash().expect("hash");
+    harness.step(6);
+    assert!(harness.host.state_hash().is_ok());
+    let cells = lineage_cell_ids(&mut harness);
+    assert_eq!(cells.len(), 2, "division occurred: {cells:?}");
+    let child = cells.into_iter().find(|id| *id != founder.raw()).unwrap();
+    let before_summary = harness.v1_summary();
+    assert_eq!(before_summary.state, SimState::Paused);
+    let map = lineage_map(&mut harness, child, 64);
+    assert_eq!(map.passport.origin, LineageOriginKindV1::Division);
+    assert!(map.passport.origin_confirmed);
+    assert_eq!(map.passport.parent_cell_id, Some(founder.raw()));
+    assert_eq!(map.passport.parent_genome_at_division, map.passport.genome);
+    assert_eq!(map.passport.birth_depth, Some(1));
+    assert!(map.passport.death_tick.is_none());
+    let child_node = map.nodes.iter().find(|n| n.cell_id == child).unwrap();
+    assert!(child_node.latest_change.is_none());
+    assert!(
+        !child_node
+            .gaps
+            .contains(&LineageUnavailableReasonV1::MissingParentRecord)
+    );
+    let journal = lineage_journal(&mut harness, founder.raw(), 64);
+    let birth = journal
+        .events
+        .iter()
+        .find(|event| event.cell_id == child)
+        .expect("birth event");
+    assert_eq!(birth.kind, LineageEventKindV1::BirthUnchanged);
+    assert_eq!(birth.genome_before, birth.genome_after);
+    assert!(
+        birth
+            .change
+            .as_ref()
+            .is_some_and(|c| c.kind == LineageProgramChangeKindV1::Identical)
+    );
+
+    // Six further sample intervals keep real measurements at the selected cadence.
+    harness.step(124);
+    let deep_map = lineage_map(&mut harness, founder.raw(), 64);
+    assert_eq!(deep_map.energy.sampling_interval_ticks, 60);
+    assert!(deep_map.energy.samples.len() >= 2);
+    assert_eq!(deep_map.energy.samples[0].segment, 0);
+    assert!(
+        deep_map
+            .energy
+            .samples
+            .windows(2)
+            .all(|w| w[0].tick < w[1].tick)
+    );
+    assert!(
+        deep_map
+            .energy
+            .divisions
+            .iter()
+            .any(|d| d.child_cell_id == Some(child))
+    );
+    assert_eq!(
+        deep_map.energy.observed_until_tick,
+        deep_map.energy.samples.last().map(|s| s.tick)
+    );
+    let after_summary = harness.v1_summary();
+    assert_eq!(after_summary.state, SimState::Paused);
+    assert!(harness.host.state_hash().is_ok());
+    assert!(hash_before != harness.host.state_hash().unwrap());
+    let hash = harness.host.state_hash().unwrap();
+    let _ = lineage_map(&mut harness, child, 64);
+    let _ = lineage_journal(&mut harness, child, 64);
+    let genome = deep_map.passport.genome.clone().unwrap();
+    let _ = harness.complete(|snap| {
+        SimV2QueryPayloadV1::CompareGenomes(Box::new(CompareLineageGenomesQueryV1 {
+            snapshot: snap,
+            left: genome.clone(),
+            right: genome.clone(),
+            context: None,
+            page: PageRequestV1 {
+                limit: 64,
+                cursor: None,
+            },
+        }))
+    });
+    let _ = harness.complete(|snap| {
+        SimV2QueryPayloadV1::EvaluatePromoters(Box::new(EvaluateLineagePromotersQueryV1 {
+            snapshot: snap,
+            targets: vec![LineagePromoterTargetV1 {
+                cell_id: Some(founder.raw()),
+                genome,
+                gene_index: 0,
+            }],
+            energy_q16_16: 41 * 65_536,
+        }))
+    });
+    let _ = lineage_relationship(&mut harness, founder.raw(), child);
+    assert_eq!(harness.host.state_hash().unwrap(), hash);
+    assert_eq!(harness.v1_summary().state, SimState::Paused);
+    assert_eq!(
+        harness.v1_summary().snapshot.tick,
+        after_summary.snapshot.tick
+    );
+}
+
+#[test]
+fn lineage_controlled_tree_relationships_branches_and_dead_cell() {
+    let mut sim = Simulation::from_asm(lineage_ready_config(1), LINEAGE_IDLE_ASM).unwrap();
+    let parent = sim.cells().iter().next().unwrap().id;
+    let c1 = lineage_force_divide(&mut sim, parent);
+    let c2 = lineage_force_divide(&mut sim, parent);
+    let g1 = lineage_force_divide(&mut sim, c1);
+    let g2 = lineage_force_divide(&mut sim, c2);
+    let g3 = lineage_force_divide(&mut sim, g1);
+    // Kill one leaf so a dead archived cell is also exercised.
+    sim.kill_cell(g3, DeathCause::UserCommand).unwrap();
+    sim.step().unwrap();
+    let death_tick = sim.career(g3).unwrap().death.unwrap().0;
+    let mut harness = Harness::from_sim(sim);
+    let focus = lineage_map(&mut harness, parent.raw(), 128);
+    let node_ids: Vec<u64> = focus.nodes.iter().map(|n| n.cell_id).collect();
+    for id in [parent, c1, c2, g1, g2, g3] {
+        assert!(
+            node_ids.contains(&id.raw()),
+            "node {} missing from {node_ids:?}",
+            id.raw()
+        );
+    }
+    assert_eq!(focus.passport.origin, LineageOriginKindV1::Founder);
+    assert_eq!(focus.passport.direct_children.value, 2);
+    assert_eq!(focus.passport.direct_descendants.value, 5);
+    assert_eq!(focus.passport.living_descendants.value, 4);
+    let (siblings, reply) = lineage_relationship(&mut harness, c1.raw(), c2.raw());
+    expect_completed(reply);
+    assert_eq!(siblings.kind, LineageRelationshipKindV1::Siblings);
+    assert_eq!(siblings.common_ancestors.len(), 1);
+    assert_eq!(siblings.common_ancestors[0].cell_id, parent.raw());
+    assert_eq!(siblings.common_ancestors[0].generation_gap_left, 1);
+    let (ancestor, _) = lineage_relationship(&mut harness, parent.raw(), g1.raw());
+    assert_eq!(ancestor.kind, LineageRelationshipKindV1::DirectAncestor);
+    assert_eq!(ancestor.common_ancestors[0].cell_id, parent.raw());
+    let (related, _) = lineage_relationship(&mut harness, c2.raw(), g3.raw());
+    assert_eq!(related.kind, LineageRelationshipKindV1::Related);
+    assert_eq!(related.common_ancestors[0].cell_id, parent.raw());
+    let (same, _) = lineage_relationship(&mut harness, parent.raw(), parent.raw());
+    assert_eq!(same.kind, LineageRelationshipKindV1::SameCell);
+    assert_eq!(same.common_ancestors[0].generation_gap_left, 0);
+
+    let dead = lineage_map(&mut harness, g3.raw(), 64);
+    assert_eq!(dead.passport.status, LineageLifeStatusV1::Dead);
+    assert_eq!(dead.passport.death_tick, Some(death_tick));
+    assert_eq!(
+        dead.passport.death_cause,
+        Some(LineageDeathCauseV1::UserCommand)
+    );
+    assert_eq!(dead.passport.branch_fate, LineageBranchFateV1::Extinct);
+    assert!(dead.passport.branch_fate_confirmed);
+    assert_eq!(
+        dead.passport.age_ticks,
+        Some(death_tick - dead.passport.birth_tick.unwrap())
+    );
+    // Dead cell biography keeps its direct parent and has no invented energy zeros.
+    assert_eq!(dead.passport.parent_cell_id, Some(g1.raw()));
+    assert!(dead.passport.energy_q16_16.is_none());
+    assert!(dead.energy.samples.is_empty());
+    assert!(
+        dead.energy
+            .gaps
+            .contains(&LineageUnavailableReasonV1::MissingEnergyHistory)
+            || dead
+                .energy
+                .gaps
+                .contains(&LineageUnavailableReasonV1::NoEnergySeries)
+    );
 }
