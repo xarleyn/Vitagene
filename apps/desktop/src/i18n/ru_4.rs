@@ -332,6 +332,53 @@ pub(super) const RU_4: &[(&str, &str)] = &[
     ("timeline.tab.timeline", "ТАЙМЛАЙН"),
     ("timeline.tab.chronicle", "ЛЕТОПИСЬ"),
     ("chronicle.title", "Летопись эволюции"),
+    ("extinction.title", "Мир вымер на такте {}"),
+    ("extinction.last", "Последняя клетка №{} · геном №{}"),
+    (
+        "extinction.death.maintenance_unpaid",
+        "не хватило энергии на обслуживание",
+    ),
+    ("extinction.death.membrane_ruptured", "разрыв мембраны"),
+    (
+        "extinction.death.damage_limit",
+        "превышен предел повреждений",
+    ),
+    ("extinction.death.biomass_collapsed", "обвал биомассы"),
+    ("extinction.death.environmental", "внешняя среда"),
+    ("extinction.death.toxin_damage", "повреждение токсинами"),
+    ("extinction.death.user_command", "команда игрока"),
+    ("extinction.death.unknown", "причина неизвестна"),
+    (
+        "extinction.peak",
+        "Наблюдение с такта {} · Максимум {} клеток на такте {}",
+    ),
+    ("extinction.saves", "Закреплённые снимки"),
+    ("extinction.record", "Такт {} · живых клеток {}"),
+    ("extinction.unsaved", "Снимок не записан"),
+    (
+        "extinction.archive",
+        "Не удалось записать летопись на диск. Отчёт доступен в этом сеансе.",
+    ),
+    (
+        "extinction.genomes",
+        "Геномы с наибольшим числом одновременных носителей",
+    ),
+    ("extinction.leader", "Геном №{} · {} носителей на такте {}"),
+    ("extinction.lines", "Исчезло линий — {}. Последними исчезли"),
+    ("extinction.lost", "Линия №{} · такт {}"),
+    ("extinction.deaths", "Причины гибели"),
+    (
+        "extinction.feeding",
+        "Питание по периодам · число успешных действий",
+    ),
+    (
+        "extinction.period",
+        "Такты {}–{} · фотосинтез {} · переваривание {} · укусы с переносом вещества {}",
+    ),
+    (
+        "extinction.unavailable",
+        "В этом мире нет наблюдений за питанием по газообмену.",
+    ),
     (
         "chronicle.digest",
         "У родителя не было команды DIGEST. У первой клетки ветви она появилась.",

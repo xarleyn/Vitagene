@@ -33,7 +33,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -248,6 +248,7 @@ pub struct LocalObservations {
     pub tick: u64,
     pub gas: Option<Arc<crate::GasReport>>,
     pub chronicle: crate::EvolutionChronicle,
+    pub extinction: Option<Arc<crate::ExtinctionReport>>,
     pub seasonal_phase: Option<crate::SeasonalPhase>,
     pub seasonal_toxin_raw: i64,
 }
@@ -260,6 +261,7 @@ struct FrameSlot {
 }
 
 struct HostShared {
+    watch_extinction: AtomicBool,
     #[cfg(feature = "virtual-cluster")]
     regions: Mutex<Option<Arc<dyn crate::regions::RegionSource>>>,
     frames: Mutex<FrameSlot>,
@@ -273,6 +275,7 @@ struct HostShared {
 impl HostShared {
     fn new() -> Self {
         Self {
+            watch_extinction: AtomicBool::new(false),
             #[cfg(feature = "virtual-cluster")]
             regions: Mutex::new(None),
             frames: Mutex::new(FrameSlot::default()),
@@ -457,6 +460,11 @@ pub struct SimHost {
 }
 
 impl SimHost {
+    /// Opt in before starting an interactive run. Batch stepping is unchanged by default.
+    pub fn enable_extinction_watch(&self) {
+        self.shared.watch_extinction.store(true, Ordering::Release);
+    }
+
     /// Attach an optional execution policy, never a new world or a remote controller.
     #[cfg(feature = "virtual-cluster")]
     pub fn set_region_source(&self, source: Option<Arc<dyn crate::regions::RegionSource>>) {
@@ -871,6 +879,8 @@ struct BreakpointEntry {
 
 struct HostCore {
     sim: Simulation,
+    extinction_watch: Option<crate::extinction::ExtinctionWatch>,
+    extinction_report: Option<Arc<crate::ExtinctionReport>>,
     chronicle: crate::chronicle::Chronicle,
     gas_monitor: Option<crate::GasMonitor>,
     shared: Arc<HostShared>,
@@ -911,6 +921,7 @@ struct HostCore {
 }
 
 mod core;
+mod extinction;
 mod limits;
 mod persistence;
 #[cfg(feature = "virtual-cluster")]

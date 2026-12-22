@@ -267,7 +267,7 @@ pub(super) const EN_2: &[(&str, &str)] = &[
     ("settings.autosave.minutes", "{} min"),
     (
         "settings.autosave.help",
-        "Time spent paused is excluded. Find these saves in Checkpoints.",
+        "Paused time is excluded. Even with the timer off, declines to 100, 10, 1 and 0 cells are pinned in Checkpoints.",
     ),
     (
         "settings.autosave.ticks",

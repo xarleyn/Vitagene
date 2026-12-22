@@ -1304,6 +1304,61 @@ fn pump(
 }
 
 #[test]
+fn extinction_running_world_opens_chronicle_once_even_with_sparse_frames() {
+    use crate::sim_bridge::SchedulerBackend;
+    use vitagene_scheduler::{G0_PHOTOTROPH_ASM, SimConfig, SimHost, Simulation};
+    let mut config = SimConfig {
+        initial_cells: 1,
+        max_cells: 4,
+        ..SimConfig::default()
+    };
+    config.cell.maintenance_cost_raw = config.cell.initial_energy_raw * 2;
+    let sim = Simulation::from_asm(config, G0_PHOTOTROPH_ASM).unwrap();
+    let backend = SchedulerBackend::from_host(SimHost::spawn(sim).unwrap());
+    let (mut app, mut window) =
+        open_desktop(SimBridge::spawn(Box::new(backend), BridgeConfig::default()));
+    pump(
+        &mut window,
+        "startup",
+        Box::new(|v| v.frames.observations.is_some()),
+    );
+    window.update(|view, _, _| {
+        view.bridge.play().unwrap();
+    });
+    pump(
+        &mut window,
+        "extinction",
+        Box::new(|v| {
+            v.frames
+                .observations
+                .as_ref()
+                .is_some_and(|o| o.extinction.is_some())
+        }),
+    );
+    window.update(|view, _, cx| {
+        assert_eq!(view.bridge.status().state, SimState::Paused);
+        assert_eq!(view.bridge.status().tick, 1);
+        view.on_animation_frame(cx);
+        assert_eq!(view.ui.overlay, Overlay::Timeline);
+        assert_eq!(view.timeline.tab, TimelineTab::Chronicle);
+    });
+    for lang in Language::ALL {
+        window.update(|view, _, cx| {
+            view.ui.language = lang;
+            cx.notify();
+        });
+        window.draw();
+    }
+    window.update(|view, _, cx| {
+        view.close_overlay(cx);
+        view.on_animation_frame(cx);
+        assert_eq!(view.ui.overlay, Overlay::None);
+    });
+    drop(window);
+    app.update(|cx| cx.shutdown());
+}
+
+#[test]
 fn chronicle_receives_real_mutations_on_step_and_opens_in_both_languages() {
     use crate::sim_bridge::SchedulerBackend;
     use vitagene_scheduler::{G0_PHOTOTROPH_ASM, SimConfig, SimHost, Simulation};

@@ -17,6 +17,172 @@ use super::{G0_PHOTOTROPH_ASM, HOST_BRANCH_ID, HOST_WORLD_ID, SimHost};
 
 const SESSION: u128 = 0x5151_5151;
 
+// Each cohort has enough energy to survive a different number of ticks.
+fn declining_population() -> Simulation {
+    let mut config = small_config();
+    config.initial_cells = 101;
+    config.max_cells = 128;
+    config.cell.maintenance_cost_raw = config.cell.initial_energy_raw / 5;
+    let cost = config.cell.maintenance_cost_raw;
+    let mut sim = Simulation::from_asm(config, G0_PHOTOTROPH_ASM).unwrap();
+    for (index, cell) in sim.cells.iter_mut().enumerate() {
+        let ticks = match index {
+            0 => 3,
+            1..=9 => 2,
+            10..=99 => 1,
+            _ => 0,
+        };
+        let energy = cost * ticks + cost / 2;
+        sim.initial_energy_pool_raw -= i64::from(cell.energy_raw - energy);
+        cell.energy_raw = energy;
+    }
+    assert!(sim.audit().balanced);
+    sim
+}
+
+#[test]
+fn extinction_captures_pinned_live_boundaries_stops_and_recovers_the_report() {
+    use vitagene_protocol::sim::{SimState, SimStatus};
+    let dir = TempDir::new().unwrap();
+    let repo = WorldRepository::open(dir.path()).unwrap();
+    let host = SimHost::spawn_with_repository(
+        declining_population(),
+        HOST_WORLD_ID,
+        HOST_BRANCH_ID,
+        0,
+        repo,
+    )
+    .unwrap();
+    host.enable_extinction_watch();
+    let (tick, _) = step(&host, HOST_BRANCH_ID, 0, 0, 1, 100);
+    assert_eq!(tick, 4);
+    let (frame, _, observations) = host.take_latest_frame_with_observations();
+    assert_eq!(frame.unwrap().summary.state, SimState::Paused);
+    let report = observations.unwrap().extinction.clone().unwrap();
+    assert_eq!(report.tick, 4);
+    assert_eq!(report.deaths["maintenance_unpaid"], 101);
+    assert_eq!(report.leaders[0].carriers, 101);
+    assert_eq!(report.lost_lines, 1);
+    assert_eq!(report.last_lines[0].1, 4);
+    assert_eq!(report.last_cell.as_ref().unwrap().2, "maintenance_unpaid");
+    assert!(!report.archive_failed);
+    let list = list_checkpoints(&host, HOST_BRANCH_ID, 0, tick, 2, HOST_BRANCH_ID);
+    assert_eq!(list.checkpoints.len(), 4);
+    let repo = WorldRepository::open(dir.path()).unwrap();
+    let mut reference = declining_population();
+    for (record, expected) in list.checkpoints.iter().zip([100, 10, 1, 0]) {
+        reference.step().unwrap();
+        let saved =
+            Simulation::from_snapshot_v2(&repo.load_checkpoint_v2(record.checkpoint_id).unwrap())
+                .unwrap();
+        assert_eq!(saved.cells().len(), expected);
+        assert_eq!(saved.state_hash(), reference.state_hash());
+        assert!(record.pinned);
+        assert_eq!(
+            record.reasons,
+            [if expected == 0 {
+                CheckpointReason::Extinction
+            } else {
+                CheckpointReason::PopulationCrash
+            }]
+        );
+    }
+    let (tick, _) = step(&host, HOST_BRANCH_ID, 0, tick, 3, 5);
+    assert_eq!(tick, 9);
+    assert_eq!(
+        list_checkpoints(&host, HOST_BRANCH_ID, 0, tick, 4, HOST_BRANCH_ID)
+            .checkpoints
+            .len(),
+        4
+    );
+    let restore = host
+        .request(request_command(
+            5,
+            HOST_WORLD_ID,
+            HOST_BRANCH_ID,
+            0,
+            tick,
+            SimCommandV1::Restore(RestoreCommandV1 {
+                checkpoint_id: list.checkpoints[3].checkpoint_id,
+            }),
+        ))
+        .unwrap();
+    assert_eq!(restore.status, SimStatus::Completed);
+    step(&host, HOST_BRANCH_ID, 1, tick + 1, 6, 1);
+    assert_eq!(
+        host.take_latest_frame_with_observations()
+            .2
+            .unwrap()
+            .extinction
+            .as_ref(),
+        Some(&report)
+    );
+}
+
+#[test]
+fn extinction_quota_failure_preserves_pause_and_reports_missing_saves() {
+    let dir = TempDir::new().unwrap();
+    let repo = WorldRepository::open(dir.path()).unwrap();
+    let limits = super::HostLimits {
+        save_restore_work_budget: 1,
+        ..Default::default()
+    };
+    let host = SimHost::spawn_with_repository_and_limits(
+        declining_population(),
+        HOST_WORLD_ID,
+        HOST_BRANCH_ID,
+        0,
+        repo,
+        limits,
+    )
+    .unwrap();
+    host.enable_extinction_watch();
+    assert_eq!(step(&host, HOST_BRANCH_ID, 0, 0, 1, 10).0, 4);
+    let (frame, _, observations) = host.take_latest_frame_with_observations();
+    assert_eq!(
+        frame.unwrap().summary.state,
+        vitagene_protocol::sim::SimState::Paused
+    );
+    let report = observations.unwrap().extinction.clone().unwrap();
+    assert!(
+        report
+            .records
+            .iter()
+            .all(|record| record.checkpoint.is_none())
+    );
+    assert!(
+        list_checkpoints(&host, HOST_BRANCH_ID, 0, 4, 2, HOST_BRANCH_ID)
+            .checkpoints
+            .is_empty()
+    );
+}
+
+#[test]
+fn extinction_stops_without_storage_but_batch_hosts_keep_stepping() {
+    let batch = SimHost::spawn(declining_population()).unwrap();
+    assert_eq!(step(&batch, HOST_BRANCH_ID, 0, 0, 1, 10).0, 10);
+    assert!(
+        batch
+            .take_latest_frame_with_observations()
+            .2
+            .unwrap()
+            .extinction
+            .is_none()
+    );
+    let desktop = SimHost::spawn(declining_population()).unwrap();
+    desktop.enable_extinction_watch();
+    assert_eq!(step(&desktop, HOST_BRANCH_ID, 0, 0, 1, 10).0, 4);
+    let observations = desktop.take_latest_frame_with_observations().2.unwrap();
+    let report = observations.extinction.as_ref().unwrap();
+    assert_eq!(report.records.len(), 4);
+    assert!(
+        report
+            .records
+            .iter()
+            .all(|record| record.checkpoint.is_none())
+    );
+}
+
 fn small_config() -> crate::config::SimConfig {
     crate::config::SimConfig {
         initial_cells: 4,

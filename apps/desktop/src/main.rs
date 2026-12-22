@@ -183,7 +183,13 @@ use gpui::{
     Render, ScrollDelta, ScrollEvent, SharedString, Stateful, Subscription, Window, WindowBounds,
     WindowId, WindowKind, WindowOptions, div, prelude::*, px, relative, rems, rgb, rgba, size,
 };
+#[cfg(not(target_os = "linux"))]
 use gpui_platform::application;
+
+#[cfg(target_os = "linux")]
+fn application() -> gpui::Application {
+    gpui_platform::linux(gpui::WindowingModes::WAYLAND | gpui::WindowingModes::X11)
+}
 use vitagene_protocol::sim::{
     BreakpointHitEventV1, BreakpointId, BreakpointSpecKindV1, BreakpointSpecV1, CellDetailsV1,
     DisassemblyInstructionV1, FrameCellV1, GenomeRefV1, GenomeResultV1,
@@ -1227,6 +1233,16 @@ mod shell;
 pub(crate) use shell::*;
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if !["WAYLAND_DISPLAY", "DISPLAY"]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some_and(|s| !s.is_empty()))
+    {
+        eprintln!(
+            "Vitagene требует графический сеанс Wayland или X11. Проверьте WAYLAND_DISPLAY и DISPLAY."
+        );
+        std::process::exit(1);
+    }
     let mut args = std::env::args_os().skip(1);
     let copy = if args.any(|arg| arg == "--open-copy") {
         let Some(path) = args.next() else {
@@ -1259,10 +1275,16 @@ fn main() {
         .run(move |cx: &mut App| {
             vitagene_ui_kit::init(cx);
             let options = DesktopRuntime::main_window_options(cx);
-            cx.open_window(options, move |window, cx| {
+            let opening = cx.open_window(options, move |window, cx| {
                 cx.new(|cx| DesktopRuntime::new(window, cx, copy))
+            });
+            cx.spawn(async move |_| {
+                if let Err(error) = opening.await {
+                    eprintln!("Не удалось открыть главное окно Vitagene: {error:#}");
+                    std::process::exit(1);
+                }
             })
-            .detach_and_log_err(cx);
+            .detach();
             cx.activate(true);
         });
 }

@@ -48,6 +48,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@nightly
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked
+      - name: Locate the MSVC AddressSanitizer runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $pattern = 'VC\Tools\MSVC\*\bin\Hostx64\x64\clang_rt.asan_dynamic-x86_64.dll'
+          $asan = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.ASAN -find $pattern |
+            Sort-Object -Descending | Select-Object -First 1
+          if (-not $asan) { throw 'MSVC AddressSanitizer for x64 is missing from this runner' }
+          Split-Path -Parent $asan | Add-Content -LiteralPath $env:GITHUB_PATH
       - name: Fuzz each target for 60 seconds
         shell: bash
         run: |
@@ -97,6 +107,8 @@ jobs:
           components: miri
       - name: Miri unit smoke for vitagene-core
         env:
-          # Keep property tests bounded under Miri interpretation.
-          PROPTEST_CASES: "4"
-        run: cargo +nightly miri test -p vitagene-core --lib -- --test-threads=1
+          # Miri isolates both the host environment and the working directory.
+          MIRIFLAGS: >-
+            -Zmiri-env-set=PROPTEST_CASES=4
+            -Zmiri-env-set=PROPTEST_DISABLE_FAILURE_PERSISTENCE=1
+        run: cargo +nightly miri test -p vitagene-core --lib --locked -- --test-threads=1

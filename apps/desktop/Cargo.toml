@@ -13,7 +13,7 @@ serde_json.workspace = true
 blake3.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
-image = { version = "=0.25.9", default-features = false }
+image = { version = "=0.25.10", default-features = false }
 tiny-skia = { version = "=0.12.0", default-features = false, features = ["std"] }
 vitagene-genome.workspace = true
 vitagene-genome-editor.workspace = true
@@ -28,6 +28,10 @@ vitagene-scheduler.workspace = true
 vitagene-lan.workspace = true
 vitagene-mcp.workspace = true
 vitagene-ui-leaderboard.workspace = true
+
+# GPUI's default Linux platform has no window system enabled.
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 
 [dev-dependencies]
 vitagene-protocol = { workspace = true, features = ["lineage-fixtures"] }

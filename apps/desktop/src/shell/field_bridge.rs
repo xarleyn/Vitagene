@@ -507,6 +507,7 @@ impl DesktopRuntime {
         let now = Instant::now();
         self.lab_editor_on_frame(now, cx);
         self.poll_bridge(now);
+        self.show_extinction_once(cx);
         self.leaderboard_drive(cx);
         self.lineage_drive(cx);
         let status = self.bridge.status();

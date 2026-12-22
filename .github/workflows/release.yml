@@ -51,7 +51,7 @@ jobs:
             pkg-config libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libfontconfig1-dev libfreetype-dev
+            libfontconfig1-dev libfreetype-dev xvfb xauth xdotool mesa-vulkan-drivers
       - name: Build release binaries
         run: >
           cargo build --release --locked
@@ -91,8 +91,19 @@ jobs:
           smoke="$(mktemp -d)"
           mkdir -p "$smoke/package" "$smoke/cwd"
           tar -xzf dist/vitagene-headless-*-linux-*.tar.gz -C "$smoke/package"
+          mkdir "$smoke/desktop"
+          tar -xzf dist/vitagene-desktop-*-linux-*.tar.gz -C "$smoke/desktop"
           cd "$smoke/cwd"
           "$smoke/package/vitagene-headless" --scenario genesis_phototroph.json --ticks 2 --summary-every 0
+          # A running process is insufficient. Verify the packaged window is mapped.
+          env -u WAYLAND_DISPLAY VITAGENE_DATA_DIR="$smoke/data" \
+            xvfb-run -a -s "-screen 0 1600x1000x24" bash -eu -c '
+              "$1" --start-paused &
+              app=$!
+              trap "kill $app 2>/dev/null || true" EXIT
+              timeout 45s xdotool search --sync --onlyvisible --name "^VITAGENE$"
+              kill -0 "$app"
+            ' smoke "$smoke/desktop/vitagene-desktop"
       - name: Verify package checksums
         shell: bash
         working-directory: dist
