@@ -287,57 +287,65 @@ impl HostCore {
             }
             _ => {}
         }
-        let Some(persistence) = self.persistence.as_ref() else {
-            let reply = self.error_reply(
-                &request,
-                SimStatus::Rejected,
-                SimErrorCode::InvalidState,
-                false,
-                "Save/checkpoint persistence is not implemented by the stage-3 scheduler host",
-            );
-            self.respond_now(&request, reply_tx, reply);
-            return;
-        };
-        if let Err(error) = self.check_cancelled() {
-            let reply = self.error_reply(
+        let capture_tick = self.tick_u64();
+        let reply = match self.queue_checkpoint(cmd) {
+            Ok(queued) => {
+                let mut reply =
+                    self.result_reply(&request, SimStatus::Accepted, SimReplyResultV1::Job(queued));
+                reply.accepted_at_tick = Some(capture_tick);
+                reply.applied_at_tick = None;
+                reply.effective_from_tick = Some(capture_tick);
+                reply
+            }
+            Err((SimStatus::Rejected, error)) => self.error_reply(
                 &request,
                 SimStatus::Rejected,
                 error.code,
                 error.retryable,
                 error.detail,
-            );
-            self.respond_now(&request, reply_tx, reply);
-            return;
-        }
+            ),
+            Err((status, error)) => {
+                let mut reply = self.base_reply(&request, status);
+                reply.accepted_at_tick = Some(capture_tick);
+                reply.applied_at_tick = Some(capture_tick);
+                reply.body = SimReplyBodyV1::Error(error);
+                reply
+            }
+        };
+        self.respond_now(&request, reply_tx, reply);
+    }
+
+    /// Common capture and quota checks for validated commands and local milestones.
+    pub(super) fn queue_checkpoint(
+        &mut self,
+        cmd: SaveCommandV1,
+    ) -> Result<JobStatusV1, (SimStatus, SimErrorV1)> {
+        let rejected = |error| (SimStatus::Rejected, error);
+        let persistence = self.persistence.as_ref().ok_or_else(|| {
+            rejected(protocol_error(
+                SimErrorCode::InvalidState,
+                false,
+                "Save/checkpoint persistence is not implemented by the stage-3 scheduler host",
+            ))
+        })?;
+        self.check_cancelled().map_err(rejected)?;
         if persistence.pending_saves.len() >= self.limits.max_pending_jobs {
-            let reply = self.error_reply(
-                &request,
-                SimStatus::Rejected,
+            return Err(rejected(protocol_error(
                 SimErrorCode::QuotaExceeded,
                 true,
                 format!(
                     "pending checkpoint job limit exceeded: max {}",
                     self.limits.max_pending_jobs
                 ),
-            );
-            self.respond_now(&request, reply_tx, reply);
-            return;
+            )));
         }
-        if let Err(error) = self.sim.check_snapshot_capture(
-            persistence.repo.cas().limits().max_raw_bytes,
-            self.limits.save_restore_work_budget,
-            "Save",
-        ) {
-            let reply = self.error_reply(
-                &request,
-                SimStatus::Rejected,
-                error.code,
-                error.retryable,
-                error.detail,
-            );
-            self.respond_now(&request, reply_tx, reply);
-            return;
-        }
+        self.sim
+            .check_snapshot_capture(
+                persistence.repo.cas().limits().max_raw_bytes,
+                self.limits.save_restore_work_budget,
+                "Save",
+            )
+            .map_err(rejected)?;
         let capture_tick = self.tick_u64();
         let job_id = {
             let persistence = self.persistence.as_mut().expect("checked above");
@@ -370,12 +378,7 @@ impl HostCore {
                     persistence.record_job(status);
                 }
                 self.push_checkpoint_failed(JobId(job_id), &error);
-                let mut reply = self.base_reply(&request, SimStatus::Failed);
-                reply.accepted_at_tick = Some(capture_tick);
-                reply.applied_at_tick = Some(capture_tick);
-                reply.body = SimReplyBodyV1::Error(error);
-                self.respond_now(&request, reply_tx, reply);
-                return;
+                return Err((SimStatus::Failed, error));
             }
         };
         if let Err(error) = self.check_cancelled() {
@@ -390,12 +393,7 @@ impl HostCore {
                 persistence.record_job(status);
             }
             self.push_checkpoint_failed(JobId(job_id), &error);
-            let mut reply = self.base_reply(&request, SimStatus::Cancelled);
-            reply.accepted_at_tick = Some(capture_tick);
-            reply.applied_at_tick = Some(capture_tick);
-            reply.body = SimReplyBodyV1::Error(error);
-            self.respond_now(&request, reply_tx, reply);
-            return;
+            return Err((SimStatus::Cancelled, error));
         }
         let metrics = self.generation_metrics_v1();
         let journal_cursor = self.journal_cursor_v1();
@@ -422,12 +420,7 @@ impl HostCore {
                 cancel: self.active_cancel.clone(),
             });
         }
-        let mut reply =
-            self.result_reply(&request, SimStatus::Accepted, SimReplyResultV1::Job(queued));
-        reply.accepted_at_tick = Some(capture_tick);
-        reply.applied_at_tick = None;
-        reply.effective_from_tick = Some(capture_tick);
-        self.respond_now(&request, reply_tx, reply);
+        Ok(queued)
     }
 
     /// Commits queued Save jobs at a committed tick boundary. Called by the
@@ -674,6 +667,7 @@ impl HostCore {
                 self.world_epoch = self.world_epoch.saturating_add(1);
                 self.revision = self.revision.saturating_add(1);
                 self.clear_session_state();
+                self.load_extinction_report(cmd.checkpoint_id);
                 self.sync_identity();
                 self.push_state_event(SimState::Paused);
                 let tick = self.tick_u64();
@@ -879,6 +873,7 @@ impl HostCore {
                 self.world_epoch = self.world_epoch.saturating_add(1);
                 self.revision = self.revision.saturating_add(1);
                 self.clear_session_state();
+                self.load_extinction_report(cmd.checkpoint_id);
                 self.sync_identity();
                 self.push_state_event(SimState::Paused);
                 let tick = self.tick_u64();

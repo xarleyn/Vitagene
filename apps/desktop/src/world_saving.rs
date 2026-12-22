@@ -12,6 +12,7 @@ const BACKGROUND_POLL: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(crate) struct WorldSaving {
+    shown_extinction: Option<std::sync::Weak<vitagene_scheduler::ExtinctionReport>>,
     clock: Option<AutosaveClock>,
     autosave_pending: bool,
     exit_capture: Option<FrameContext>,
@@ -218,7 +219,14 @@ impl DesktopRuntime {
             }
         }
         let minutes = self.ui.autosave_minutes;
-        if minutes == 0 || !status.checkpoint_support.is_available() {
+        if minutes == 0
+            || !status.checkpoint_support.is_available()
+            || self
+                .frames
+                .observations
+                .as_ref()
+                .is_some_and(|o| o.extinction.is_some())
+        {
             self.world_saving.clock = None;
             return;
         }
@@ -255,6 +263,34 @@ impl DesktopRuntime {
                 .job
                 .as_ref()
                 .is_some_and(|job| job.exhausted)
+    }
+
+    pub(crate) fn show_extinction_once(&mut self, cx: &mut Context<Self>) {
+        let Some(report) = self
+            .frames
+            .observations
+            .as_ref()
+            .and_then(|o| o.extinction.as_ref())
+        else {
+            return;
+        };
+        if self
+            .world_saving
+            .shown_extinction
+            .as_ref()
+            .is_some_and(|old| old.as_ptr() == std::sync::Arc::as_ptr(report))
+            || !matches!(self.ui.overlay, Overlay::None | Overlay::Timeline)
+            || self.pending_close_prompt.is_some()
+            || self.has_pending_world_launch()
+        {
+            return;
+        }
+        self.world_saving.shown_extinction = Some(std::sync::Arc::downgrade(report));
+        if self.ui.overlay == Overlay::None {
+            self.open_timeline(cx);
+        }
+        self.timeline.tab = crate::timeline::TimelineTab::Chronicle;
+        cx.notify();
     }
 
     pub(crate) fn exit_save_in_progress(&self) -> bool {

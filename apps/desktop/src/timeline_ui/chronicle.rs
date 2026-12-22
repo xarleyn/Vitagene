@@ -54,6 +54,126 @@ fn label(text: String, color: u32) -> Div {
     div().text_xs().text_color(rgb(color)).child(text)
 }
 
+fn death_label(lang: Language, cause: &str) -> String {
+    let cause = match cause {
+        "damage_limit_exceeded" => "damage_limit",
+        "maintenance_unpaid" | "membrane_ruptured" | "biomass_collapsed" | "environmental"
+        | "toxin_damage" | "user_command" => cause,
+        _ => "unknown",
+    };
+    tr(lang, &format!("extinction.death.{cause}"))
+}
+
+fn extinction_panel(lang: Language, report: &vitagene_scheduler::ExtinctionReport) -> Div {
+    let heading = |key| {
+        label(tr(lang, key), CYAN)
+            .font_weight(FontWeight::BOLD)
+            .mt_2()
+    };
+    let mut body = div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_3()
+        .rounded_sm()
+        .bg(rgb(PANEL_ALT))
+        .child(
+            label(numbers(lang, "extinction.title", &[report.tick]), AMBER)
+                .text_sm()
+                .font_weight(FontWeight::BOLD),
+        )
+        .child(label(
+            numbers(
+                lang,
+                "extinction.peak",
+                &[report.since, report.peak, report.peak_tick],
+            ),
+            TEAL,
+        ));
+    if let Some((cell, genome, cause)) = &report.last_cell {
+        let last = numbers(lang, "extinction.last", &[*cell, *genome]);
+        body = body.child(label(
+            format!("{last} · {}", death_label(lang, cause)),
+            AMBER,
+        ));
+    }
+    body = body.child(heading("extinction.saves"));
+    for record in &report.records {
+        let line = numbers(lang, "extinction.record", &[record.tick, record.living]);
+        body = body.child(if let Some(id) = &record.checkpoint {
+            label(
+                format!(
+                    "{line} · {}",
+                    sanitize_display(&id.chars().take(12).collect::<String>())
+                ),
+                TEAL,
+            )
+        } else {
+            label(
+                format!("{line} · {}", tr(lang, "extinction.unsaved")),
+                AMBER,
+            )
+        });
+    }
+    if report.archive_failed {
+        body = body.child(label(tr(lang, "extinction.archive"), AMBER));
+    }
+    body = body.child(heading("extinction.deaths"));
+    let mut causes: Vec<_> = report.deaths.iter().collect();
+    causes.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
+    for (cause, count) in causes {
+        body = body.child(label(
+            format!("{} · {count}", death_label(lang, cause)),
+            AMBER,
+        ));
+    }
+    body = body.child(heading("extinction.genomes"));
+    for row in &report.leaders {
+        body = body.child(label(
+            numbers(
+                lang,
+                "extinction.leader",
+                &[row.genome, row.carriers, row.tick],
+            ),
+            TEAL,
+        ));
+    }
+    if report.lost_lines > 0 {
+        body = body.child(
+            label(
+                numbers(lang, "extinction.lines", &[report.lost_lines]),
+                CYAN,
+            )
+            .mt_2(),
+        );
+        for &(line, tick) in report.last_lines.iter().rev() {
+            body = body.child(label(numbers(lang, "extinction.lost", &[line, tick]), TEAL));
+        }
+    }
+    body = body.child(heading("extinction.feeding"));
+    if report.feeding.is_empty() {
+        body = body.child(label(tr(lang, "extinction.unavailable"), MUTED));
+    }
+    for period in &report.feeding {
+        body = body.child(label(
+            numbers(
+                lang,
+                "extinction.period",
+                &[
+                    period.first,
+                    period.last,
+                    period.photosynthesis,
+                    period.digestion,
+                    period.bites,
+                ],
+            ),
+            TEAL,
+        ));
+    }
+    body
+}
+
 fn story(lang: Language, f: &MutationFamily, population: u64, observing_bites: bool) -> Div {
     let color = if f.extinct_tick.is_some() {
         AMBER
@@ -167,6 +287,9 @@ impl DesktopRuntime {
         let Some(report) = &self.frames.observations else {
             return panel.child(label(tr(lang, "chronicle.offline"), MUTED));
         };
+        if let Some(summary) = &report.extinction {
+            panel = panel.child(extinction_panel(lang, summary));
+        }
         let c = &report.chronicle;
         panel = panel
             .child(label(

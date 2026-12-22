@@ -534,6 +534,12 @@ impl HostCore {
         self.sidecar_command_seq = self.sidecar_command_seq.saturating_add(1);
         self.sim = staged;
         self.chronicle.after_intervention(&self.sim);
+        if let Some(watch) = &mut self.extinction_watch {
+            watch.after_intervention(&self.sim);
+        }
+        if !self.sim.cells().is_empty() {
+            self.extinction_report = None;
+        }
         self.gas_monitor = crate::GasMonitor::new(&self.sim);
         self.revision = new_revision;
         if self.subscription.is_some() {

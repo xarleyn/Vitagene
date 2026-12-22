@@ -46,6 +46,8 @@ mod config;
 mod ecology_tests;
 mod env;
 mod error;
+mod extinction;
+pub use extinction::{ExtinctionReport, FeedingPeriod, GenomePeak, PopulationRecord};
 mod founder_layout;
 mod frame;
 mod gas;

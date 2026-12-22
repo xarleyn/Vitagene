@@ -29,6 +29,10 @@ vitagene-lan.workspace = true
 vitagene-mcp.workspace = true
 vitagene-ui-leaderboard.workspace = true
 
+# GPUI's default Linux platform has no window system enabled.
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+
 [dev-dependencies]
 criterion = "=0.8.2"
 gpui = { workspace = true, features = ["test-support"] }

@@ -174,6 +174,7 @@ impl SchedulerBackend {
     /// checkpoint persistence as Unavailable unless overridden with
     /// [`SchedulerBackend::with_checkpoint_support`].
     pub fn from_host(host: SimHost) -> Self {
+        host.enable_extinction_watch();
         let host = Arc::new(host);
         crate::lan::attach(&host);
         let world_id = host.world_id();

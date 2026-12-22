@@ -16,6 +16,8 @@ impl HostCore {
         let mutation_event_cursor = sim.lineage().next_event_id().raw().saturating_sub(1);
         Self {
             chronicle: crate::chronicle::Chronicle::new(&sim),
+            extinction_watch: None,
+            extinction_report: None,
             gas_monitor: crate::GasMonitor::new(&sim),
             sim,
             shared,
@@ -149,6 +151,8 @@ impl HostCore {
     }
 
     pub(super) fn clear_session_state(&mut self) {
+        self.extinction_watch = None;
+        self.extinction_report = None;
         self.chronicle = crate::chronicle::Chronicle::new(&self.sim);
         self.subscription = None;
         self.trace_subscriptions.clear();
@@ -338,6 +342,7 @@ impl HostCore {
                     tick: self.tick_u64(),
                     gas: self.gas_monitor.as_ref().map(|m| m.report(&self.sim)),
                     chronicle: self.chronicle.report(),
+                    extinction: self.extinction_report.clone(),
                     seasonal_phase: self.sim.seasonal_phase(),
                     seasonal_toxin_raw: self.sim.gas_activity().seasonal_toxin_raw,
                 }),
@@ -452,8 +457,9 @@ impl HostCore {
     /// Commits one completed tick's debugger capture: append trace entries to
     /// subscription rings (emitting `TraceDropped` on overflow) and evaluate
     /// enabled breakpoints at the tick boundary (emitting `BreakpointHit`).
-    /// Returns true when at least one breakpoint matched in this tick.
+    /// Returns true for debugger breakpoints or an enabled extinction stop.
     pub(super) fn commit_completed_tick(&mut self) -> bool {
+        let extinct = self.observe_extinction();
         self.chronicle.observe(&self.sim);
         if let Some(monitor) = &mut self.gas_monitor {
             monitor.observe(&self.sim);
@@ -604,7 +610,7 @@ impl HostCore {
         for hit in hits {
             self.push_event(SimEventPayloadV1::BreakpointHit(hit));
         }
-        hit
+        hit || extinct
     }
 }
 

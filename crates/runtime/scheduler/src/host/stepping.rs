@@ -2,6 +2,7 @@ use super::*;
 
 impl HostCore {
     fn advance_world(&mut self) -> Result<(), crate::SimError> {
+        self.begin_extinction_watch();
         #[cfg(feature = "virtual-cluster")]
         {
             let source = lock(&self.shared.regions).clone();
