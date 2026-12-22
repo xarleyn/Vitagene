@@ -240,8 +240,17 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo bench --workspace
 ```
 
-Stateful property/fuzz-контур VIT-100 (вне PR-гейта; nightly workflow —
-`.github/workflows/fuzz.yml`, Windows + Linux):
+### Ночные проверки Fuzz (VIT-100)
+
+[Fuzz](../.github/workflows/fuzz.yml) выполняется по расписанию и вручную,
+отдельно от проверок запросов на слияние. В Windows и Linux каждая из 13
+целей получает 60 секунд. В Windows для запуска нужен компонент C++
+AddressSanitizer из Visual Studio. Сценарий находит его через `vswhere`
+и добавляет каталог `clang_rt.asan_dynamic-x86_64.dll` в `PATH` задания.
+
+На Linux Miri проверяет `vitagene-core` в изоляции. Для каждого свойства
+`proptest` генерирует четыре примера. В этом задании отключено чтение и
+сохранение примеров на диске. Обычные тесты Cargo сохраняют прежние настройки.
 
 - `crates/runtime/scheduler/tests/proptest_invariants.rs` — модельный
   stateful-harness планировщика: валидные малые конфиги/сценарии (мир/chunk,
@@ -268,7 +277,8 @@ Stateful property/fuzz-контур VIT-100 (вне PR-гейта; nightly workf
 cargo check --manifest-path qa/fuzz/Cargo.toml
 cargo test --manifest-path qa/fuzz/Cargo.toml --no-default-features
 cargo fuzz run --fuzz-dir qa/fuzz <target> qa/fuzz/corpus/<target> -- -max_total_time=60 -max_len=4096
-cargo +nightly miri test -p vitagene-core --lib
+MIRIFLAGS="-Zmiri-env-set=PROPTEST_CASES=4 -Zmiri-env-set=PROPTEST_DISABLE_FAILURE_PERSISTENCE=1" \
+  cargo +nightly miri test -p vitagene-core --lib --locked -- --test-threads=1
 ```
 
 ## 8.4. Производительность: правила измерения
